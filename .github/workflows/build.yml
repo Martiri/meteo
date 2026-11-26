@@ -1,0 +1,104 @@
+name: Build & Release Meteo APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    name: Assemble & Sign APK (Android 15+)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract App Version
+        id: get_version
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Detected version: v$VERSION"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Accept Android SDK Licenses & Setup Android 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null || true
+
+      - name: Setup Keystore (RSA-2048 Permanent)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Missing required signing secrets (RELEASE_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD)."
+            exit 1
+          fi
+          mkdir -p app/keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore/release-key.jks
+          chmod 600 app/keystore/release-key.jks
+
+      - name: Setup Gradle with Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x ./gradlew
+
+      - name: Run Lint, Detekt & Unit Tests
+        run: ./gradlew lint detekt testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Prepare Signed APK for Release
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk "Meteo-v${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "meteo-latest.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Meteo-v${{ env.VERSION }}-apk
+          path: Meteo-v${{ env.VERSION }}.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish Direct APK to GitHub Releases
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${VERSION}"
+          APK_VERSIONED="Meteo-v${VERSION}.apk"
+          APK_LATEST="meteo-latest.apk"
+          NOTES="### Meteo ${TAG} (Android 9–16)
+          - Previsioni multi-modello senza pubblicità né API key (ECMWF, ICON-EU, AROME, GFS, MET Norway).
+          - Radar precipitazioni Italia HD (Protezione Civile Radar-DPC v2) + Globale (RainViewer v2).
+          - Mappa vento animata, Qualità dell'Aria (EAQI), UV, pollini, allerte MeteoAlarm Italia, widget Home Screen e notifiche."
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_VERSIONED" "$APK_LATEST" --clobber
+          else
+            gh release create "$TAG" "$APK_VERSIONED" "$APK_LATEST" \
+              --title "Meteo ${TAG}" \
+              --notes "$NOTES" \
+              --latest
+          fi
