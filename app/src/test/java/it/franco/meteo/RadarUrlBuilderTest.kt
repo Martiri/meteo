@@ -9,6 +9,15 @@ import org.junit.Test
 class RadarUrlBuilderTest {
 
     @Test
+    fun `parseDpcLastEpochMs parses lastProducts array and falls back to lastProductDate`() {
+        val client = RadarClient()
+        val liveJson = """{"total":1,"lastProducts":[{"productType":"VMI","time":1795732800000,"period":"PT5M"}]}"""
+        val legacyJson = """{"lastProductDate":1795700400000}"""
+        assertEquals(1795732800000L, client.parseDpcLastEpochMs(liveJson))
+        assertEquals(1795700400000L, client.parseDpcLastEpochMs(legacyJson))
+    }
+
+    @Test
     fun `buildDpcFrames generates 12 five-minute WebP frames`() {
         val client = RadarClient()
         val frames = client.buildDpcFrames(latestEpochMs = 1795700400000L, productType = "VMI", frameCount = 12)

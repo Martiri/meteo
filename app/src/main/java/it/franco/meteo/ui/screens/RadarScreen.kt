@@ -35,6 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import it.franco.meteo.domain.model.RadarFrame
 import it.franco.meteo.domain.model.RadarSource
 import it.franco.meteo.ui.theme.LocalMeteoPalette
@@ -42,6 +45,7 @@ import it.franco.meteo.ui.theme.MeteoTypography
 import kotlinx.coroutines.delay
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.PropertyFactory
@@ -78,49 +82,80 @@ fun RadarScreen(
     }
 
     val activeFrame = frames.getOrNull(frameIndex)
-    val mapView = remember { MapView(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mapView = remember(context) { MapView(context).apply { onCreate(null) } }
+    var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var loadedStyle by remember { mutableStateOf<Style?>(null) }
 
-    DisposableEffect(mapView) {
-        mapView.onStart()
-        mapView.onResume()
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
         }
     }
 
-    LaunchedEffect(activeFrame, latitude, longitude) {
+    LaunchedEffect(mapView) {
         mapView.getMapAsync { map ->
-            if (map.style == null) {
-                val baseStyle = """
-                    {
-                      "version": 8,
-                      "sources": {
-                        "carto-dark": {
-                          "type": "raster",
-                          "tiles": ["https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"],
-                          "tileSize": 256
-                        }
-                      },
-                      "layers": [
-                        { "id": "carto-dark-layer", "type": "raster", "source": "carto-dark" }
-                      ]
+            mapInstance = map
+            val baseStyle = """
+                {
+                  "version": 8,
+                  "sources": {
+                    "carto-dark": {
+                      "type": "raster",
+                      "tiles": [
+                        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+                      ],
+                      "tileSize": 256,
+                      "maxzoom": 19
                     }
-                """.trimIndent()
-                map.setStyle(Style.Builder().fromJson(baseStyle)) { style ->
-                    map.cameraPosition = CameraPosition.Builder()
-                        .target(LatLng(latitude, longitude))
-                        .zoom(6.5)
-                        .build()
-                    activeFrame?.let { applyRadarLayer(style, it) }
+                  },
+                  "layers": [
+                    {
+                      "id": "background",
+                      "type": "background",
+                      "paint": { "background-color": "#09090B" }
+                    },
+                    {
+                      "id": "carto-dark-layer",
+                      "type": "raster",
+                      "source": "carto-dark"
+                    }
+                  ]
                 }
-            } else {
-                map.style?.let { style ->
-                    activeFrame?.let { applyRadarLayer(style, it) }
-                }
+            """.trimIndent()
+            map.setStyle(Style.Builder().fromJson(baseStyle)) { style ->
+                loadedStyle = style
             }
         }
+    }
+
+    LaunchedEffect(mapInstance, latitude, longitude) {
+        mapInstance?.cameraPosition = CameraPosition.Builder()
+            .target(LatLng(latitude, longitude))
+            .zoom(6.5)
+            .build()
+    }
+
+    LaunchedEffect(loadedStyle, activeFrame) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        val frame = activeFrame ?: return@LaunchedEffect
+        applyRadarLayer(style, frame)
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -241,6 +276,7 @@ private fun applyRadarLayer(style: Style, frame: RadarFrame) {
         style.removeSource(sourceId)
     }
     val tileSet = TileSet("2.2.0", frame.tileUrlTemplate).apply {
+        minZoom = 0f
         maxZoom = frame.maxZoom.toFloat()
     }
     style.addSource(MapRasterSource(sourceId, tileSet, 256))

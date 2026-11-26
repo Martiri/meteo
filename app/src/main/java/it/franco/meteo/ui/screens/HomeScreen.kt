@@ -433,6 +433,7 @@ private fun HourlyItem(hour: HourlyForecast, tempUnit: TempUnit) {
             style = MeteoTypography.tabularBody,
             color = palette.textPrimary
         )
+        val precipColor = if (hour.precipitationProbability <= 25) palette.textMuted else palette.accent
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -440,13 +441,13 @@ private fun HourlyItem(hour: HourlyForecast, tempUnit: TempUnit) {
             Icon(
                 imageVector = Icons.Rounded.WaterDrop,
                 contentDescription = null,
-                tint = palette.accent,
+                tint = precipColor,
                 modifier = Modifier.size(11.dp)
             )
             Text(
                 text = "${hour.precipitationProbability}%",
                 style = MeteoTypography.tabularCaption,
-                color = palette.accent
+                color = precipColor
             )
         }
     }
@@ -480,7 +481,7 @@ private fun DailyRow(
         Text(
             text = "${day.precipitationProbabilityMax}%",
             style = MeteoTypography.tabularCaption,
-            color = palette.accent,
+            color = if (day.precipitationProbabilityMax <= 25) palette.textMuted else palette.accent,
             modifier = Modifier.width(36.dp)
         )
         Text(

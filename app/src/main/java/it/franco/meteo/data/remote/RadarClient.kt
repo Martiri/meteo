@@ -32,8 +32,7 @@ class RadarClient(
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@use emptyList()
                     val body = response.body?.string() ?: return@use emptyList()
-                    val json = JSONObject(body)
-                    val lastEpochMs = json.optLong("lastProductDate", 0L)
+                    val lastEpochMs = parseDpcLastEpochMs(body)
                     if (lastEpochMs <= 0L) return@use emptyList()
                     buildDpcFrames(lastEpochMs, productType)
                 }
@@ -56,6 +55,13 @@ class RadarClient(
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    internal fun parseDpcLastEpochMs(jsonStr: String): Long {
+        val json = JSONObject(jsonStr)
+        val lastProducts = json.optJSONArray("lastProducts")
+        val firstTime = lastProducts?.optJSONObject(0)?.optLong("time", 0L) ?: 0L
+        return if (firstTime > 0L) firstTime else json.optLong("lastProductDate", 0L)
     }
 
     internal fun buildDpcFrames(

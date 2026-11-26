@@ -59,6 +59,9 @@ data class ModelDailySample(
 object ConsensusEngine {
 
     private const val RAIN_THRESHOLD_MM = 0.1
+    private const val DAILY_RAIN_THRESHOLD_MM = 0.5
+    private const val LOW_RAIN_PROB_THRESHOLD = 25
+    private const val HIGH_RAIN_PROB_THRESHOLD = 50
 
     fun mergeHourly(
         samplesByTime: Map<String, List<ModelHourlySample>>
@@ -81,11 +84,13 @@ object ConsensusEngine {
                 val precips = samples.mapNotNull { it.precipitationMm }
                 val declaredProbs = samples.mapNotNull { it.precipitationProbability }
                 val codes = samples.mapNotNull { it.weatherCode }
+                val cloudCovers = samples.mapNotNull { it.cloudCoverPercent?.toDouble() }
                 val isDay = samples.firstOrNull { it.isDay != null }?.isDay ?: true
 
                 val consensusProb = computeIntegratedRainProbability(declaredProbs, precips)
                 val consensusPrecip = medianOrZero(precips)
-                val consensusCode = voteWeatherCode(codes, consensusProb)
+                val medianCloudCover = if (cloudCovers.isNotEmpty()) medianOrZero(cloudCovers).roundToInt() else null
+                val consensusCode = voteWeatherCode(codes, consensusProb, medianCloudCover)
 
                 HourlyForecast(
                     timeIso = timeIso,
@@ -125,7 +130,11 @@ object ConsensusEngine {
                 val uvs = samples.mapNotNull { it.uvIndexMax }
                 val codes = samples.mapNotNull { it.weatherCode }
 
-                val consensusProb = computeIntegratedRainProbability(declaredProbs, precipSums)
+                val consensusProb = computeIntegratedRainProbability(
+                    declaredProbs = declaredProbs,
+                    precipAmountsMm = precipSums,
+                    rainThresholdMm = DAILY_RAIN_THRESHOLD_MM
+                )
                 val sunrise = samples.firstNotNullOfOrNull { it.sunriseIso?.takeIf { s -> s.isNotBlank() } } ?: ""
                 val sunset = samples.firstNotNullOfOrNull { it.sunsetIso?.takeIf { s -> s.isNotBlank() } } ?: ""
 
@@ -147,33 +156,25 @@ object ConsensusEngine {
     }
 
     /**
-     * Integrates declared precipitation probability with multi-model agreement ratio
-     * (fraction of models predicting >= 0.1 mm).
+     * Computes consensus precipitation probability from calibrated model probabilities (median),
+     * falling back to multi-model precipitation agreement only when declared probabilities are absent.
      */
     fun computeIntegratedRainProbability(
         declaredProbs: List<Int>,
-        precipAmountsMm: List<Double>
+        precipAmountsMm: List<Double>,
+        rainThresholdMm: Double = RAIN_THRESHOLD_MM
     ): Int {
-        val agreementPct = if (precipAmountsMm.isNotEmpty()) {
-            val rainyModels = precipAmountsMm.count { it >= RAIN_THRESHOLD_MM }
-            (rainyModels.toDouble() / precipAmountsMm.size) * 100.0
-        } else {
-            null
+        if (declaredProbs.isNotEmpty()) {
+            return medianOrZero(declaredProbs.map { it.toDouble() })
+                .roundToInt()
+                .coerceIn(0, 100)
         }
-
-        val meanDeclared = if (declaredProbs.isNotEmpty()) {
-            declaredProbs.average()
-        } else {
-            null
+        if (precipAmountsMm.isNotEmpty()) {
+            val rainyModels = precipAmountsMm.count { it >= rainThresholdMm }
+            val agreementPct = (rainyModels.toDouble() / precipAmountsMm.size) * 100.0
+            return agreementPct.roundToInt().coerceIn(0, 100)
         }
-
-        val blended = when {
-            meanDeclared != null && agreementPct != null -> 0.5 * meanDeclared + 0.5 * agreementPct
-            meanDeclared != null -> meanDeclared
-            agreementPct != null -> agreementPct
-            else -> 0.0
-        }
-        return blended.roundToInt().coerceIn(0, 100)
+        return 0
     }
 
     fun medianOrZero(values: List<Double>): Double {
@@ -201,12 +202,31 @@ object ConsensusEngine {
         return ((meanDeg % 360) + 360) % 360
     }
 
-    private fun voteWeatherCode(codes: List<Int>, consensusRainProb: Int): Int {
+    private fun voteWeatherCode(
+        codes: List<Int>,
+        consensusRainProb: Int,
+        cloudCoverPercent: Int? = null
+    ): Int {
         if (codes.isEmpty()) return 0
-        val filtered = if (consensusRainProb >= 50) {
-            codes.filter { WmoCodeMapper.isPrecipitation(it) }.ifEmpty { codes }
-        } else {
-            codes
+        val filtered = when {
+            consensusRainProb <= LOW_RAIN_PROB_THRESHOLD -> {
+                val dryCodes = codes.filter { !WmoCodeMapper.isPrecipitation(it) }
+                if (dryCodes.isNotEmpty()) {
+                    dryCodes
+                } else {
+                    val fallbackCode = when {
+                        cloudCoverPercent == null -> 2
+                        cloudCoverPercent >= 75 -> 3
+                        cloudCoverPercent >= 30 -> 2
+                        else -> 1
+                    }
+                    return fallbackCode
+                }
+            }
+            consensusRainProb >= HIGH_RAIN_PROB_THRESHOLD -> {
+                codes.filter { WmoCodeMapper.isPrecipitation(it) }.ifEmpty { codes }
+            }
+            else -> codes
         }
         return filtered.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: codes.first()
     }

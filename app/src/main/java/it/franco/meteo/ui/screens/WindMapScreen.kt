@@ -18,6 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -28,6 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import it.franco.meteo.domain.model.AppSettings
 import it.franco.meteo.domain.model.CurrentWeather
 import it.franco.meteo.domain.model.WindGridSnapshot
@@ -38,6 +42,7 @@ import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 
@@ -54,48 +59,75 @@ fun WindMapScreen(
     val palette = LocalMeteoPalette.current
     val context = LocalContext.current
     var snapshotIndex by remember(snapshots) { mutableIntStateOf(0) }
-    val mapView = remember { MapView(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mapView = remember(context) { MapView(context).apply { onCreate(null) } }
+    var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
 
     LaunchedEffect(latitude, longitude) {
         onLoadGrid(latitude, longitude)
     }
 
-    DisposableEffect(mapView) {
-        mapView.onStart()
-        mapView.onResume()
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             mapView.onPause()
             mapView.onStop()
             mapView.onDestroy()
         }
     }
 
-    LaunchedEffect(latitude, longitude) {
+    LaunchedEffect(mapView) {
         mapView.getMapAsync { map ->
-            if (map.style == null) {
-                val baseStyle = """
-                    {
-                      "version": 8,
-                      "sources": {
-                        "carto-dark": {
-                          "type": "raster",
-                          "tiles": ["https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"],
-                          "tileSize": 256
-                        }
-                      },
-                      "layers": [
-                        { "id": "carto-dark-layer", "type": "raster", "source": "carto-dark" }
-                      ]
+            mapInstance = map
+            val baseStyle = """
+                {
+                  "version": 8,
+                  "sources": {
+                    "carto-dark": {
+                      "type": "raster",
+                      "tiles": [
+                        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+                        "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
+                      ],
+                      "tileSize": 256,
+                      "maxzoom": 19
                     }
-                """.trimIndent()
-                map.setStyle(Style.Builder().fromJson(baseStyle)) {
-                    map.cameraPosition = CameraPosition.Builder()
-                        .target(LatLng(latitude, longitude))
-                        .zoom(6.2)
-                        .build()
+                  },
+                  "layers": [
+                    {
+                      "id": "background",
+                      "type": "background",
+                      "paint": { "background-color": "#09090B" }
+                    },
+                    {
+                      "id": "carto-dark-layer",
+                      "type": "raster",
+                      "source": "carto-dark"
+                    }
+                  ]
                 }
-            }
+            """.trimIndent()
+            map.setStyle(Style.Builder().fromJson(baseStyle))
         }
+    }
+
+    LaunchedEffect(mapInstance, latitude, longitude) {
+        mapInstance?.cameraPosition = CameraPosition.Builder()
+            .target(LatLng(latitude, longitude))
+            .zoom(6.2)
+            .build()
     }
 
     val activeSnapshot = snapshots.getOrNull(snapshotIndex)
