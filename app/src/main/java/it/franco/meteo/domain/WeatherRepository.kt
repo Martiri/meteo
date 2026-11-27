@@ -95,7 +95,11 @@ class WeatherRepository(context: Context) {
         }
 
         val now = System.currentTimeMillis()
-        if (!forceRefresh && cached != null && (now - cached.fetchedAtEpochMs) < cacheTtlMs) {
+        if (!forceRefresh &&
+            cached != null &&
+            cached.airQuality != null &&
+            (now - cached.fetchedAtEpochMs) < cacheTtlMs
+        ) {
             return@withContext Result.success(cached.copy(isFromCache = true))
         }
 
@@ -157,7 +161,7 @@ class WeatherRepository(context: Context) {
         }
 
         val hourly = ConsensusEngine.mergeHourly(mergedHourlyMap)
-        val daily = ConsensusEngine.mergeDaily(omResult.dailyByDate)
+        val daily = ConsensusEngine.mergeDaily(omResult.dailyByDate, hourly)
         val nowMs = System.currentTimeMillis()
         val currentHour = hourly.minByOrNull { kotlin.math.abs(it.epochMs - nowMs) }
             ?: hourly.firstOrNull()
@@ -178,6 +182,7 @@ class WeatherRepository(context: Context) {
             isDay = currentHour.isDay,
             precipitationProbability = currentHour.precipitationProbability,
             precipitationMm = currentHour.precipitationMm,
+            snowfallCm = currentHour.snowfallCm,
             windSpeedKmh = currentHour.windSpeedKmh,
             windGustsKmh = currentHour.windGustsKmh,
             windDirectionDeg = currentHour.windDirectionDeg,

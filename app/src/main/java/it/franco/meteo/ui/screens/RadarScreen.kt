@@ -40,6 +40,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import it.franco.meteo.domain.model.RadarFrame
 import it.franco.meteo.domain.model.RadarSource
+import it.franco.meteo.ui.components.OPEN_FREE_MAP_DARK_STYLE_URL
+import it.franco.meteo.ui.components.RADAR_INSERT_BELOW_LAYER_ID
+import it.franco.meteo.ui.components.USER_LOCATION_HALO_LAYER_ID
+import it.franco.meteo.ui.components.upsertUserLocationMarker
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
 import kotlinx.coroutines.delay
@@ -109,40 +113,15 @@ fun RadarScreen(
     LaunchedEffect(mapView) {
         mapView.getMapAsync { map ->
             mapInstance = map
-            val baseStyle = """
-                {
-                  "version": 8,
-                  "sources": {
-                    "carto-dark": {
-                      "type": "raster",
-                      "tiles": [
-                        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
-                      ],
-                      "tileSize": 256,
-                      "maxzoom": 19
-                    }
-                  },
-                  "layers": [
-                    {
-                      "id": "background",
-                      "type": "background",
-                      "paint": { "background-color": "#09090B" }
-                    },
-                    {
-                      "id": "carto-dark-layer",
-                      "type": "raster",
-                      "source": "carto-dark"
-                    }
-                  ]
-                }
-            """.trimIndent()
-            map.setStyle(Style.Builder().fromJson(baseStyle)) { style ->
+            map.setStyle(Style.Builder().fromUri(OPEN_FREE_MAP_DARK_STYLE_URL)) { style ->
                 loadedStyle = style
             }
         }
+    }
+
+    LaunchedEffect(loadedStyle, latitude, longitude) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        upsertUserLocationMarker(style, latitude, longitude)
     }
 
     LaunchedEffect(mapInstance, latitude, longitude) {
@@ -253,9 +232,9 @@ fun RadarScreen(
             }
 
             val attribution = if (source == RadarSource.DPC_ITALY) {
-                "Radar-DPC (Protezione Civile, CC-BY-SA 4.0)"
+                "Radar-DPC (Protezione Civile, CC-BY-SA 4.0) · Mappa © OpenFreeMap / OSM"
             } else {
-                "Weather data by RainViewer (rainviewer.com)"
+                "RainViewer (rainviewer.com) · Mappa © OpenFreeMap / OSM"
             }
             Text(
                 text = attribution,
@@ -280,9 +259,14 @@ private fun applyRadarLayer(style: Style, frame: RadarFrame) {
         maxZoom = frame.maxZoom.toFloat()
     }
     style.addSource(MapRasterSource(sourceId, tileSet, 256))
-    style.addLayer(
-        RasterLayer(layerId, sourceId).withProperties(
-            PropertyFactory.rasterOpacity(0.72f)
-        )
+    val layer = RasterLayer(layerId, sourceId).withProperties(
+        PropertyFactory.rasterOpacity(0.72f)
     )
+    when {
+        style.getLayer(RADAR_INSERT_BELOW_LAYER_ID) != null ->
+            style.addLayerBelow(layer, RADAR_INSERT_BELOW_LAYER_ID)
+        style.getLayer(USER_LOCATION_HALO_LAYER_ID) != null ->
+            style.addLayerBelow(layer, USER_LOCATION_HALO_LAYER_ID)
+        else -> style.addLayer(layer)
+    }
 }

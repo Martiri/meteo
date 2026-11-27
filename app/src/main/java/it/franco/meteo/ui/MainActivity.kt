@@ -128,7 +128,8 @@ class MainActivity : ComponentActivity() {
                             )
                             MeteoTab.ARIA -> AirQualityScreen(
                                 airQuality = bundle?.airQuality,
-                                cityName = activeLocation?.name ?: "Meteo"
+                                cityName = activeLocation?.name ?: "Meteo",
+                                onRetry = vm::refreshCurrent
                             )
                         }
 

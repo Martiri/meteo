@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -30,6 +31,7 @@ import java.util.Locale
 fun AirQualityScreen(
     airQuality: AirQualityData?,
     cityName: String,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMeteoPalette.current
@@ -49,11 +51,19 @@ fun AirQualityScreen(
 
         if (airQuality == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "Dati qualità dell'aria non disponibili",
-                    color = palette.textMuted,
-                    fontSize = 14.sp
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Dati qualità dell'aria non disponibili",
+                        color = palette.textMuted,
+                        fontSize = 14.sp
+                    )
+                    OutlinedButton(onClick = onRetry) {
+                        Text("Riprova")
+                    }
+                }
             }
             return
         }

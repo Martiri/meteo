@@ -1,5 +1,7 @@
 package it.franco.meteo.domain.model
 
+import java.util.Locale
+
 /**
  * Maps WMO weather interpretation codes to Italian descriptions and categories.
  */
@@ -35,4 +37,38 @@ object WmoCodeMapper {
     fun isStorm(code: Int): Boolean = code in 95..99
 
     fun isSnow(code: Int): Boolean = code in 71..77 || code in 85..86
+
+    fun isFreezingPrecip(code: Int): Boolean = code in listOf(56, 57, 66, 67)
+
+    fun formatHeroSubtitle(
+        weatherCode: Int,
+        precipProb: Int,
+        precipMm: Double = 0.0,
+        snowfallCm: Double = 0.0,
+        temperatureC: Double? = null
+    ): String {
+        val desc = descriptionIt(weatherCode)
+        if (precipProb < 15) return desc
+
+        val snowContext = isSnow(weatherCode) ||
+            snowfallCm >= 0.1 ||
+            (!isPrecipitation(weatherCode) && temperatureC != null && temperatureC <= 1.0)
+
+        val amountSuffix = when {
+            snowContext && snowfallCm >= 0.1 ->
+                " · ${String.format(Locale.ITALIAN, "%.1f", snowfallCm)} cm"
+            !snowContext && precipMm >= 0.1 ->
+                " · ${String.format(Locale.ITALIAN, "%.1f", precipMm)} mm"
+            else -> ""
+        }
+
+        val probLabel = when {
+            !isPrecipitation(weatherCode) && precipProb < 55 ->
+                if (snowContext) "Possibile neve $precipProb%" else "Possibili piogge $precipProb%"
+            snowContext -> "Neve $precipProb%"
+            isStorm(weatherCode) -> "Temporale $precipProb%"
+            else -> "Pioggia $precipProb%"
+        }
+        return "$desc · $probLabel$amountSuffix"
+    }
 }

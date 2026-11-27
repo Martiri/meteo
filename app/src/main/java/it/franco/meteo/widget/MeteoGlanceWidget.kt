@@ -79,7 +79,13 @@ class MeteoGlanceWidget : GlanceAppWidget() {
                         style = TextStyle(color = textPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "${WmoCodeMapper.descriptionIt(bundle.current.weatherCode)} · Pioggia ${bundle.current.precipitationProbability}%",
+                        text = WmoCodeMapper.formatHeroSubtitle(
+                            weatherCode = bundle.current.weatherCode,
+                            precipProb = bundle.current.precipitationProbability,
+                            precipMm = bundle.current.precipitationMm,
+                            snowfallCm = bundle.current.snowfallCm,
+                            temperatureC = bundle.current.temperatureC
+                        ),
                         style = TextStyle(color = accent, fontSize = 12.sp)
                     )
                     if (today != null) {

@@ -35,8 +35,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import it.franco.meteo.domain.model.AppSettings
 import it.franco.meteo.domain.model.CurrentWeather
 import it.franco.meteo.domain.model.WindGridSnapshot
+import it.franco.meteo.ui.components.OPEN_FREE_MAP_DARK_STYLE_URL
 import it.franco.meteo.ui.components.WindCompass
 import it.franco.meteo.ui.components.WindParticleOverlay
+import it.franco.meteo.ui.components.upsertUserLocationMarker
 import it.franco.meteo.ui.components.windDirectionLabel
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
@@ -62,6 +64,7 @@ fun WindMapScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val mapView = remember(context) { MapView(context).apply { onCreate(null) } }
     var mapInstance by remember { mutableStateOf<MapLibreMap?>(null) }
+    var loadedStyle by remember { mutableStateOf<Style?>(null) }
 
     LaunchedEffect(latitude, longitude) {
         onLoadGrid(latitude, longitude)
@@ -89,38 +92,15 @@ fun WindMapScreen(
     LaunchedEffect(mapView) {
         mapView.getMapAsync { map ->
             mapInstance = map
-            val baseStyle = """
-                {
-                  "version": 8,
-                  "sources": {
-                    "carto-dark": {
-                      "type": "raster",
-                      "tiles": [
-                        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-                        "https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
-                      ],
-                      "tileSize": 256,
-                      "maxzoom": 19
-                    }
-                  },
-                  "layers": [
-                    {
-                      "id": "background",
-                      "type": "background",
-                      "paint": { "background-color": "#09090B" }
-                    },
-                    {
-                      "id": "carto-dark-layer",
-                      "type": "raster",
-                      "source": "carto-dark"
-                    }
-                  ]
-                }
-            """.trimIndent()
-            map.setStyle(Style.Builder().fromJson(baseStyle))
+            map.setStyle(Style.Builder().fromUri(OPEN_FREE_MAP_DARK_STYLE_URL)) { style ->
+                loadedStyle = style
+            }
         }
+    }
+
+    LaunchedEffect(loadedStyle, latitude, longitude) {
+        val style = loadedStyle ?: return@LaunchedEffect
+        upsertUserLocationMarker(style, latitude, longitude)
     }
 
     LaunchedEffect(mapInstance, latitude, longitude) {
@@ -220,6 +200,11 @@ fun WindMapScreen(
                     fontSize = 13.sp
                 )
             }
+            Text(
+                text = "Mappa © OpenFreeMap / OSM",
+                color = palette.textMuted,
+                fontSize = 11.sp
+            )
         }
     }
 }

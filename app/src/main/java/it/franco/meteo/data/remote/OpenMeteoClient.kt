@@ -36,10 +36,10 @@ class OpenMeteoClient(
             val url = "https://api.open-meteo.com/v1/forecast" +
                 "?latitude=${formatCoord(lat)}&longitude=${formatCoord(lon)}" +
                 "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m," +
-                "dew_point_2m,precipitation_probability,precipitation,weather_code," +
+                "dew_point_2m,precipitation_probability,precipitation,snowfall,weather_code," +
                 "pressure_msl,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset," +
-                "uv_index_max,precipitation_sum,precipitation_probability_max," +
+                "uv_index_max,precipitation_sum,snowfall_sum,precipitation_probability_max," +
                 "wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant" +
                 "&models=${models.joinToString(",")}&timezone=auto&forecast_days=10"
 
@@ -116,6 +116,7 @@ class OpenMeteoClient(
                             isDay = hourlyObj.optIntAt("is_day_$model", i)?.let { it == 1 },
                             precipitationProbability = hourlyObj.optIntAt("precipitation_probability_$model", i),
                             precipitationMm = precip,
+                            snowfallCm = hourlyObj.optDoubleAt("snowfall_$model", i),
                             windSpeedKmh = hourlyObj.optDoubleAt("wind_speed_10m_$model", i),
                             windGustsKmh = hourlyObj.optDoubleAt("wind_gusts_10m_$model", i),
                             windDirectionDeg = hourlyObj.optIntAt("wind_direction_10m_$model", i),
@@ -151,6 +152,7 @@ class OpenMeteoClient(
                             tempMaxC = maxT,
                             precipitationProbabilityMax = dailyObj.optIntAt("precipitation_probability_max_$model", i),
                             precipitationSumMm = dailyObj.optDoubleAt("precipitation_sum_$model", i),
+                            snowfallSumCm = dailyObj.optDoubleAt("snowfall_sum_$model", i),
                             windSpeedMaxKmh = dailyObj.optDoubleAt("wind_speed_10m_max_$model", i),
                             windGustsMaxKmh = dailyObj.optDoubleAt("wind_gusts_10m_max_$model", i),
                             windDirectionDominantDeg = dailyObj.optIntAt("wind_direction_10m_dominant_$model", i),

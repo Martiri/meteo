@@ -8,7 +8,11 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class AirQualityClient(
@@ -17,7 +21,7 @@ class AirQualityClient(
     suspend fun fetchAirQuality(lat: Double, lon: Double): AirQualityData? =
         withContext(Dispatchers.IO) {
             try {
-                val url = "https://api.open-meteo.com/v1/air-quality" +
+                val url = "https://air-quality-api.open-meteo.com/v1/air-quality" +
                     "?latitude=${String.format(Locale.US, "%.4f", lat)}" +
                     "&longitude=${String.format(Locale.US, "%.4f", lon)}" +
                     "&hourly=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone,uv_index," +
@@ -35,13 +39,16 @@ class AirQualityClient(
             }
         }
 
-    internal fun parseAirQualityJson(jsonStr: String): AirQualityData? {
+    internal fun parseAirQualityJson(
+        jsonStr: String,
+        nowEpochMs: Long = System.currentTimeMillis()
+    ): AirQualityData? {
         val root = JSONObject(jsonStr)
         val hourly = root.optJSONObject("hourly") ?: return null
         val times = hourly.optJSONArray("time") ?: return null
         if (times.length() == 0) return null
 
-        val idx = 0
+        val idx = findClosestHourIndex(times, nowEpochMs)
         val aqi = hourly.optDoubleAt("european_aqi", idx)?.roundToInt() ?: 0
         val pm25 = hourly.optDoubleAt("pm2_5", idx) ?: 0.0
         val pm10 = hourly.optDoubleAt("pm10", idx) ?: 0.0
@@ -50,8 +57,8 @@ class AirQualityClient(
         val uvNow = hourly.optDoubleAt("uv_index", idx) ?: 0.0
 
         val uvPoints = mutableListOf<HourlyUvPoint>()
-        val limit = minOf(times.length(), 24)
-        for (i in 0 until limit) {
+        val limit = minOf(times.length(), idx + 24)
+        for (i in idx until limit) {
             val t = times.getString(i)
             val hourLabel = if (t.length >= 16) t.substring(11, 16) else t
             val uv = hourly.optDoubleAt("uv_index", i) ?: 0.0
@@ -81,6 +88,29 @@ class AirQualityClient(
             hourlyUv = uvPoints,
             pollens = pollens
         )
+    }
+
+    private fun findClosestHourIndex(times: org.json.JSONArray, nowEpochMs: Long): Int {
+        var bestIdx = 0
+        var bestDiff = Long.MAX_VALUE
+        val zone = ZoneId.systemDefault()
+        for (i in 0 until times.length()) {
+            val raw = times.optString(i, "")
+            val epochMs = try {
+                LocalDateTime.parse(raw, DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                    .atZone(zone)
+                    .toInstant()
+                    .toEpochMilli()
+            } catch (_: Exception) {
+                continue
+            }
+            val diff = abs(epochMs - nowEpochMs)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIdx = i
+            }
+        }
+        return bestIdx
     }
 
     private fun JSONObject.optDoubleAt(key: String, index: Int): Double? {

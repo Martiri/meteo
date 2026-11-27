@@ -20,14 +20,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -159,8 +162,10 @@ fun HomeScreen(
         }
 
         val today = bundle.daily.firstOrNull()
-        val weekMin = bundle.daily.minOfOrNull { it.tempMinC } ?: 0.0
-        val weekMax = bundle.daily.maxOfOrNull { it.tempMaxC } ?: 30.0
+        val startHourIdx = bundle.hourly
+            .indexOfFirst { it.epochMs >= bundle.current.updatedAtEpochMs - 3_600_000L }
+            .coerceAtLeast(0)
+        val upcomingHours = bundle.hourly.drop(startHourIdx).take(36)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -197,7 +202,13 @@ fun HomeScreen(
                         )
                     }
                     Text(
-                        text = "${WmoCodeMapper.descriptionIt(bundle.current.weatherCode)} · Pioggia ${bundle.current.precipitationProbability}%",
+                        text = WmoCodeMapper.formatHeroSubtitle(
+                            weatherCode = bundle.current.weatherCode,
+                            precipProb = bundle.current.precipitationProbability,
+                            precipMm = bundle.current.precipitationMm,
+                            snowfallCm = bundle.current.snowfallCm,
+                            temperatureC = bundle.current.temperatureC
+                        ),
                         color = palette.textPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium
@@ -216,29 +227,37 @@ fun HomeScreen(
                 }
             }
 
-            // 48h Hourly Strip
+            // 36h Hourly Strip (enlarged & readable)
             item(key = "hourly") {
                 SurfaceCard(title = "Previsione oraria") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp)
                     ) {
-                        items(bundle.hourly.take(48), key = { it.timeIso }) { hour ->
-                            HourlyItem(hour = hour, tempUnit = settings.tempUnit)
+                        itemsIndexed(upcomingHours, key = { _, hour -> hour.timeIso }) { index, hour ->
+                            HourlyItem(
+                                hour = hour,
+                                tempUnit = settings.tempUnit,
+                                isNow = index == 0
+                            )
                         }
                     }
                 }
             }
 
-            // 10-Day Forecast
+            // Minimalist Daily Forecast
             item(key = "daily") {
                 SurfaceCard(title = "Prossimi giorni") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        bundle.daily.forEach { day ->
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        bundle.daily.forEachIndexed { index, day ->
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    color = palette.borderSubtle.copy(alpha = 0.45f),
+                                    thickness = 0.5.dp
+                                )
+                            }
                             DailyRow(
                                 day = day,
-                                weekMin = weekMin,
-                                weekMax = weekMax,
                                 tempUnit = settings.tempUnit
                             )
                         }
@@ -410,45 +429,78 @@ private fun AlertBanner(alerts: List<WeatherAlert>) {
 }
 
 @Composable
-private fun HourlyItem(hour: HourlyForecast, tempUnit: TempUnit) {
+private fun HourlyItem(
+    hour: HourlyForecast,
+    tempUnit: TempUnit,
+    isNow: Boolean = false
+) {
     val palette = LocalMeteoPalette.current
-    val timeLabel = if (hour.timeIso.length >= 16) hour.timeIso.substring(11, 16) else hour.timeIso
+    val timeLabel = when {
+        isNow -> "Ora"
+        hour.timeIso.length >= 16 -> hour.timeIso.substring(11, 16)
+        else -> hour.timeIso
+    }
+    val cardModifier = Modifier
+        .width(74.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .then(
+            if (isNow) {
+                Modifier
+                    .background(palette.accent.copy(alpha = 0.10f))
+                    .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            } else {
+                Modifier
+            }
+        )
+        .padding(vertical = 12.dp, horizontal = 8.dp)
 
     Column(
+        modifier = cardModifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = timeLabel,
-            style = MeteoTypography.tabularCaption,
-            color = palette.textMuted
+            style = MeteoTypography.tabularCaption.copy(
+                fontSize = 13.sp,
+                fontWeight = if (isNow) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (isNow) palette.accent else palette.textMuted
         )
         WeatherVectorIcon(
             weatherCode = hour.weatherCode,
             isDay = hour.isDay,
-            size = 24.dp
+            size = 34.dp
         )
         Text(
             text = formatTemp(hour.temperatureC, tempUnit),
-            style = MeteoTypography.tabularBody,
+            style = MeteoTypography.tabularBody.copy(
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
             color = palette.textPrimary
         )
-        val precipColor = if (hour.precipitationProbability <= 25) palette.textMuted else palette.accent
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WaterDrop,
-                contentDescription = null,
-                tint = precipColor,
-                modifier = Modifier.size(11.dp)
-            )
-            Text(
-                text = "${hour.precipitationProbability}%",
-                style = MeteoTypography.tabularCaption,
-                color = precipColor
-            )
+        if (hour.precipitationProbability >= 15) {
+            val precipColor = if (hour.precipitationProbability > 35) palette.accent else palette.textMuted
+            val isSnow = WmoCodeMapper.isSnow(hour.weatherCode) || hour.snowfallCm >= 0.1
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = if (isSnow) Icons.Rounded.AcUnit else Icons.Rounded.WaterDrop,
+                    contentDescription = null,
+                    tint = precipColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "${hour.precipitationProbability}%",
+                    style = MeteoTypography.tabularCaption.copy(fontSize = 12.sp),
+                    color = precipColor
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -456,68 +508,44 @@ private fun HourlyItem(hour: HourlyForecast, tempUnit: TempUnit) {
 @Composable
 private fun DailyRow(
     day: DailyForecast,
-    weekMin: Double,
-    weekMax: Double,
     tempUnit: TempUnit
 ) {
     val palette = LocalMeteoPalette.current
-    val span = (weekMax - weekMin).coerceAtLeast(1.0)
-    val startFraction = ((day.tempMinC - weekMin) / span).toFloat().coerceIn(0f, 0.9f)
-    val widthFraction = ((day.tempMaxC - day.tempMinC) / span).toFloat().coerceIn(0.08f, 1f - startFraction)
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = formatDayName(day.dateIso),
             color = palette.textPrimary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.width(64.dp)
+            modifier = Modifier.weight(1f)
         )
-        WeatherVectorIcon(weatherCode = day.weatherCode, isDay = true, size = 22.dp)
-        Text(
-            text = "${day.precipitationProbabilityMax}%",
-            style = MeteoTypography.tabularCaption,
-            color = if (day.precipitationProbabilityMax <= 25) palette.textMuted else palette.accent,
-            modifier = Modifier.width(36.dp)
-        )
+        if (day.precipitationProbabilityMax >= 15) {
+            Text(
+                text = "${day.precipitationProbabilityMax}%",
+                style = MeteoTypography.tabularCaption.copy(fontSize = 12.sp),
+                color = if (day.precipitationProbabilityMax > 35) palette.accent else palette.textMuted,
+                modifier = Modifier.width(40.dp)
+            )
+        } else {
+            Spacer(modifier = Modifier.width(40.dp))
+        }
+        WeatherVectorIcon(weatherCode = day.weatherCode, isDay = true, size = 20.dp)
         Text(
             text = formatTemp(day.tempMinC, tempUnit),
-            style = MeteoTypography.tabularCaption,
+            style = MeteoTypography.tabularCaption.copy(fontSize = 14.sp),
             color = palette.textMuted,
-            modifier = Modifier.width(32.dp)
+            modifier = Modifier.width(34.dp)
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(palette.borderSubtle)
-        ) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (startFraction > 0f) {
-                    Spacer(modifier = Modifier.weight(startFraction))
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(widthFraction)
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.accent)
-                )
-                val endFraction = (1f - startFraction - widthFraction).coerceAtLeast(0f)
-                if (endFraction > 0f) {
-                    Spacer(modifier = Modifier.weight(endFraction))
-                }
-            }
-        }
-        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = formatTemp(day.tempMaxC, tempUnit),
-            style = MeteoTypography.tabularBody,
+            style = MeteoTypography.tabularBody.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = palette.textPrimary,
             modifier = Modifier.width(34.dp)
         )
