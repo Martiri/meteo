@@ -23,10 +23,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DownhillSkiing
 import androidx.compose.material.icons.rounded.Hiking
 import androidx.compose.material.icons.rounded.Info
@@ -70,11 +72,15 @@ import it.franco.meteo.domain.excursion.AvalancheBulletin
 import it.franco.meteo.domain.excursion.ExcursionActivity
 import it.franco.meteo.domain.excursion.ExcursionReport
 import it.franco.meteo.domain.excursion.ExcursionTarget
+import it.franco.meteo.domain.excursion.ExcursionTimeBandForecast
+import it.franco.meteo.domain.excursion.ExcursionTomorrowForecast
 import it.franco.meteo.domain.excursion.ExpertScaleId
 import it.franco.meteo.domain.excursion.ExpertScalesCatalog
 import it.franco.meteo.domain.excursion.RiskItem
 import it.franco.meteo.domain.model.SavedLocation
+import it.franco.meteo.ui.components.ExcursionBandDetailSheet
 import it.franco.meteo.ui.components.ExpertScaleInfoSheet
+import it.franco.meteo.ui.components.WeatherVectorIcon
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
 import java.util.Locale
@@ -103,17 +109,12 @@ fun ExcursionsScreen(
 
     var activeScaleInfo by remember { mutableStateOf<ExpertScaleId?>(null) }
     var showSearchSheet by remember { mutableStateOf(false) }
+    var selectedBandDetail by remember { mutableStateOf<Pair<String, ExcursionTimeBandForecast>?>(null) }
 
     val gpxLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { xml ->
-                onImportGpx(xml, uri.lastPathSegment?.substringAfterLast("/") ?: "Percorso GPX")
-            }
-        }
+        readGpxFromUri(context, uri, onImportGpx)
     }
 
     LaunchedEffect(target?.name, target?.peakElevationM, activity) {
@@ -127,44 +128,12 @@ fun ExcursionsScreen(
             .fillMaxSize()
             .statusBarsPadding()
     ) {
-        // Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Escursioni",
-                    color = palette.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Analisi multi-modello e rischi in quota",
-                    color = palette.textMuted,
-                    fontSize = 12.sp
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { gpxLauncher.launch(arrayOf("application/gpx+xml", "text/xml", "application/octet-stream", "*/*")) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.UploadFile,
-                        contentDescription = "Importa traccia GPX",
-                        tint = palette.textPrimary
-                    )
-                }
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Aggiorna analisi",
-                        tint = palette.textPrimary
-                    )
-                }
-            }
-        }
+        ExcursionsHeader(
+            onImportGpxClick = {
+                gpxLauncher.launch(arrayOf("application/gpx+xml", "text/xml", "application/octet-stream", "*/*"))
+            },
+            onRefresh = onRefresh
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -288,49 +257,10 @@ fun ExcursionsScreen(
             } else if (report != null) {
                 // Overall Verdict
                 item(key = "verdict") {
-                    val vColor = riskColor(report.overallLevel)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(vColor.copy(alpha = 0.14f))
-                            .border(1.dp, vColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Rischio complessivo: ${report.overallLevel.labelIt}",
-                                color = palette.textPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            IconButton(
-                                onClick = { activeScaleInfo = ExpertScaleId.MULTI_MODEL_CONSENSUS },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = "Info consenso multi-modello",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Text(text = report.overallSummary, color = palette.textPrimary, fontSize = 13.sp)
-                        if (report.modelsContributing.isNotEmpty()) {
-                            val list = report.modelsContributing.joinToString(", ") { shortModelName(it) }
-                            Text(
-                                text = "Modelli attivi (${report.modelsContributing.size}): $list",
-                                color = palette.textMuted,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
+                    OverallVerdictCard(
+                        report = report,
+                        onInfoClick = { activeScaleInfo = ExpertScaleId.MULTI_MODEL_CONSENSUS }
+                    )
                 }
 
                 // Official Avalanche Bulletin Highlight (when available)
@@ -339,6 +269,21 @@ fun ExcursionsScreen(
                         AvalancheOfficialCard(
                             bulletin = report.avalanche,
                             onInfoClick = { activeScaleInfo = ExpertScaleId.AVALANCHE_EAWS }
+                        )
+                    }
+                }
+
+                // Macro Time-Band Forecast (Oggi | Domani)
+                if (report.tomorrow != null || report.today != null) {
+                    item(key = "macro_bands_forecast") {
+                        MacroBandsForecastCard(
+                            today = report.today,
+                            tomorrow = report.tomorrow,
+                            peakElevationM = report.target.peakElevationM,
+                            onSelectBand = { dayLabel, band ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedBandDetail = dayLabel to band
+                            }
                         )
                     }
                 }
@@ -361,6 +306,15 @@ fun ExcursionsScreen(
         )
     }
 
+    selectedBandDetail?.let { (dayLabel, band) ->
+        ExcursionBandDetailSheet(
+            dayLabel = dayLabel,
+            peakElevationM = (report?.target ?: target)?.peakElevationM ?: 0,
+            band = band,
+            onDismiss = { selectedBandDetail = null }
+        )
+    }
+
     if (showSearchSheet) {
         PlaceSearchSheet(
             results = searchResults,
@@ -371,6 +325,121 @@ fun ExcursionsScreen(
             },
             onDismiss = { showSearchSheet = false }
         )
+    }
+}
+
+@Composable
+private fun ExcursionsHeader(
+    onImportGpxClick: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text(
+                text = "Escursioni",
+                color = palette.textPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "Analisi multi-modello e rischi in quota",
+                color = palette.textMuted,
+                fontSize = 12.sp
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onImportGpxClick,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(palette.bgSurfaceHigh)
+                    .border(1.dp, palette.borderSubtle, CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.UploadFile,
+                    contentDescription = "Importa traccia GPX",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(palette.bgSurfaceHigh)
+                    .border(1.dp, palette.borderSubtle, CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Aggiorna analisi",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverallVerdictCard(
+    report: ExcursionReport,
+    onInfoClick: () -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    val vColor = riskColor(report.overallLevel)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(vColor.copy(alpha = 0.14f))
+            .border(1.dp, vColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Rischio complessivo: ${report.overallLevel.labelIt}",
+                color = palette.textPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            IconButton(
+                onClick = onInfoClick,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = "Info consenso multi-modello",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Text(text = report.overallSummary, color = palette.textPrimary, fontSize = 13.sp)
+        if (report.modelsContributing.isNotEmpty()) {
+            val list = report.modelsContributing.joinToString(", ") { shortModelName(it) }
+            Text(
+                text = "Modelli attivi (${report.modelsContributing.size}): $list",
+                color = palette.textMuted,
+                fontSize = 11.sp
+            )
+        }
     }
 }
 
@@ -440,6 +509,248 @@ private fun AvalancheOfficialCard(
         Text(text = bulletin.summary, color = palette.textMuted, fontSize = 12.sp, lineHeight = 17.sp)
         if (bulletin.attribution.isNotBlank()) {
             Text(text = bulletin.attribution, color = palette.textMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun MacroBandsForecastCard(
+    today: ExcursionTomorrowForecast?,
+    tomorrow: ExcursionTomorrowForecast?,
+    peakElevationM: Int,
+    onSelectBand: (dayLabel: String, band: ExcursionTimeBandForecast) -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    var showTomorrow by remember(tomorrow != null, today != null) {
+        mutableStateOf(tomorrow != null)
+    }
+    val activeDay = if (showTomorrow) tomorrow ?: today else today ?: tomorrow
+    if (activeDay == null) return
+    val overallColor = riskColor(activeDay.overallLevel)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(palette.bgSurface)
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Previsione a fasce",
+                    color = palette.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${activeDay.dateLabelIt} · Quota $peakElevationM m",
+                    color = palette.textMuted,
+                    fontSize = 12.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(overallColor.copy(alpha = 0.16f))
+                    .border(1.dp, overallColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = activeDay.overallLevel.labelIt,
+                    color = overallColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+
+        if (today != null && tomorrow != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.bgSurfaceLow)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(999.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                DaySwitchChip(
+                    label = "Oggi",
+                    selected = !showTomorrow,
+                    onClick = { showTomorrow = false },
+                    modifier = Modifier.weight(1f)
+                )
+                DaySwitchChip(
+                    label = "Domani",
+                    selected = showTomorrow,
+                    onClick = { showTomorrow = true },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        val precipSummary = when {
+            activeDay.totalSnowfallCm >= 0.5 -> "Neve ${String.format(Locale.US, "%.1f", activeDay.totalSnowfallCm)} cm"
+            activeDay.totalPrecipMm >= 0.5 -> "Pioggia ${String.format(Locale.US, "%.1f", activeDay.totalPrecipMm)} mm"
+            else -> "Asciutto"
+        }
+        Text(
+            text = "${activeDay.tempMinC.roundToInt()}° / ${activeDay.tempMaxC.roundToInt()}° · " +
+                "Raffiche max ${activeDay.maxGustKmh.roundToInt()} km/h · $precipSummary",
+            style = MeteoTypography.tabularCaption,
+            color = palette.textMuted
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.bgSurfaceLow)
+                .border(1.dp, palette.borderSubtle.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+        ) {
+            activeDay.bands.forEachIndexed { idx, band ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        color = palette.borderSubtle.copy(alpha = 0.45f),
+                        thickness = 0.5.dp
+                    )
+                }
+                TomorrowBandRow(
+                    band = band,
+                    onClick = { onSelectBand(activeDay.dateLabelIt, band) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DaySwitchChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMeteoPalette.current
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .then(
+                if (selected) {
+                    Modifier
+                        .background(palette.accent.copy(alpha = 0.20f))
+                        .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) palette.textPrimary else palette.textMuted,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun TomorrowBandRow(
+    band: ExcursionTimeBandForecast,
+    onClick: () -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    val rColor = riskColor(band.riskLevel)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            WeatherVectorIcon(
+                weatherCode = band.weatherCode,
+                isDay = band.slot.isDay,
+                size = 24.dp
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = band.slot.labelIt,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = band.slot.rangeLabel,
+                    style = MeteoTypography.tabularCaption,
+                    color = palette.textMuted
+                )
+            }
+            Text(
+                text = "${band.tempMinC.roundToInt()}° / ${band.tempMaxC.roundToInt()}°",
+                style = MeteoTypography.tabularBody,
+                color = palette.textPrimary
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(rColor.copy(alpha = 0.16f))
+                    .border(1.dp, rColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = band.riskLevel.labelIt,
+                    color = rColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Apri dettaglio fascia ${band.slot.labelIt}",
+                tint = palette.textMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        val metrics = buildList {
+            add(band.conditionLabel)
+            add("Vento ${band.windMaxKmh.roundToInt()}/${band.gustMaxKmh.roundToInt()} km/h")
+            if (band.snowfallCm >= 0.1) {
+                add("Neve ${String.format(Locale.US, "%.1f", band.snowfallCm)} cm")
+            } else if (band.precipMm >= 0.1) {
+                add("${String.format(Locale.US, "%.1f", band.precipMm)} mm")
+            }
+            band.freezingLevelM?.let { add("0°C $it m") }
+        }
+        Text(
+            text = metrics.joinToString(" · "),
+            style = MeteoTypography.tabularCaption,
+            color = palette.textMuted
+        )
+
+        if (!band.riskHighlight.isNullOrBlank()) {
+            Text(
+                text = band.riskHighlight,
+                color = rColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -617,4 +928,17 @@ private fun shortModelName(modelId: String): String = when (modelId) {
     "ecmwf_ifs025" -> "ECMWF"
     "gfs_seamless" -> "GFS"
     else -> modelId
+}
+
+private fun readGpxFromUri(
+    context: android.content.Context,
+    uri: Uri?,
+    onImportGpx: (String, String) -> Unit
+) {
+    if (uri == null) return
+    val xml = runCatching {
+        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+    }.getOrNull() ?: return
+    val name = uri.lastPathSegment?.substringAfterLast("/") ?: "Percorso GPX"
+    onImportGpx(xml, name)
 }

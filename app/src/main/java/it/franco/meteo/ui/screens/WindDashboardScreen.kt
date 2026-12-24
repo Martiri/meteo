@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
@@ -98,11 +99,19 @@ fun WindDashboardScreen(
                     fontSize = 13.sp
                 )
             }
-            IconButton(onClick = { showWindInfo = true }) {
+            IconButton(
+                onClick = { showWindInfo = true },
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(palette.bgSurfaceHigh)
+                    .border(1.dp, palette.borderSubtle, CircleShape)
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Info,
                     contentDescription = "Info scala Beaufort e vento",
-                    tint = palette.textPrimary
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

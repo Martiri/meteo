@@ -45,9 +45,9 @@ object ExcursionConsensusEngine {
         val epochMs = samples.first().epochMs
         val tempVal = weightedField(samples, { it.temperatureC }, ::precipWeight) ?: 0.0
         val apparentVal = weightedField(samples, { it.apparentTemperatureC }, ::precipWeight) ?: tempVal
-        val precipVal = weightedField(samples, { it.precipitationMm }, ::precipWeight) ?: 0.0
-        val rainVal = weightedField(samples, { it.rainMm }, ::precipWeight) ?: precipVal
-        val snowVal = weightedField(samples, { it.snowfallCm }, ::snowWeight) ?: 0.0
+        val precipVal = (weightedField(samples, { it.precipitationMm }, ::precipWeight) ?: 0.0).coerceAtLeast(0.0)
+        val rainVal = (weightedField(samples, { it.rainMm }, ::precipWeight) ?: precipVal).coerceAtLeast(0.0)
+        val snowVal = (weightedField(samples, { it.snowfallCm }, ::snowWeight) ?: 0.0).coerceAtLeast(0.0)
         val snowDepthVal = weightedField(samples, { it.snowDepthM }, ::snowWeight)
         val freezingLevels = preferHighRes(samples.mapNotNull { s -> s.freezingLevelM?.let { s.modelId to it } })
         val freezingAvg = weightedAvg(freezingLevels, ::snowWeight)
@@ -62,6 +62,8 @@ object ExcursionConsensusEngine {
             .roundToInt().coerceIn(0, 100)
         val cloudVal = (weightedField(samples, { it.cloudCoverPercent?.toDouble() }, ::precipWeight) ?: 0.0)
             .roundToInt().coerceIn(0, 100)
+        val capeMax = samples.mapNotNull { it.capeJkg }.maxOrNull()
+        val weatherCodeVal = resolveWeatherCode(samples, precipVal, snowVal, capeMax, cloudVal)
 
         return MountainHourlyConsensus(
             timeIso = timeIso,
@@ -77,15 +79,46 @@ object ExcursionConsensusEngine {
             freezingLevelMaxM = freezingLevels.maxOfOrNull { it.second },
             snowlineM = snowline,
             visibilityM = weightedField(samples, { it.visibilityM }, ::snowWeight),
-            capeJkg = samples.mapNotNull { it.capeJkg }.maxOrNull(),
+            capeJkg = capeMax,
             windSpeed10mKmh = windVal,
             windGusts10mKmh = gustVal,
             windSpeed80mKmh = weightedFieldPreferHighRes(samples, { it.windSpeed80mKmh }, ::precipWeight),
             windDirDeg = ConsensusEngine.weightedCircularMeanDeg(dirs),
             humidityPercent = humVal,
             cloudCoverPercent = cloudVal,
-            modelsUsed = samples.map { it.modelId }.distinct()
+            modelsUsed = samples.map { it.modelId }.distinct(),
+            weatherCode = weatherCodeVal
         )
+    }
+
+    private fun resolveWeatherCode(
+        samples: List<MountainModelSample>,
+        precipMm: Double,
+        snowfallCm: Double,
+        capeJkg: Double?,
+        cloudCoverPercent: Int
+    ): Int {
+        val raw = samples.mapNotNull { s -> s.weatherCode?.let { s.modelId to it } }
+        if (raw.isNotEmpty()) {
+            val highRes = raw.filter { it.first in HIGH_RES_MODELS }
+            val pool = highRes.ifEmpty { raw }
+            val votes = mutableMapOf<Int, Double>()
+            for ((model, code) in pool) {
+                votes[code] = (votes[code] ?: 0.0) + precipWeight(model)
+            }
+            return votes.entries
+                .sortedWith(compareByDescending<Map.Entry<Int, Double>> { it.value }.thenByDescending { it.key })
+                .first()
+                .key
+        }
+        return when {
+            (capeJkg ?: 0.0) >= 500.0 && precipMm >= 1.0 -> 95
+            snowfallCm >= 0.2 -> 73
+            precipMm >= 0.2 -> 61
+            cloudCoverPercent >= 80 -> 3
+            cloudCoverPercent >= 40 -> 2
+            else -> 0
+        }
     }
 
     private fun preferHighRes(values: List<Pair<String, Double>>): List<Pair<String, Double>> {

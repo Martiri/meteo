@@ -2,6 +2,9 @@ package it.franco.meteo.domain.excursion
 
 import it.franco.meteo.domain.model.RiskLevel
 import it.franco.meteo.domain.model.WindScales
+import it.franco.meteo.domain.model.WmoCodeMapper
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -63,6 +66,8 @@ object ExcursionRiskEngine {
             RiskLevel.LOW -> "Condizioni favorevoli per ${activity.label} nelle prossime 24 ore."
         }
 
+        val (todayForecast, tomorrowForecast) = resolveMacroDays(target, activity, hourly, window)
+
         return ExcursionReport(
             target = target,
             activity = activity,
@@ -74,38 +79,124 @@ object ExcursionRiskEngine {
             snowlineRangeM = snowlineRange,
             freezingLevelRangeM = freezingRange,
             modelsContributing = models,
-            fetchedAtEpochMs = nowEpochMs
+            fetchedAtEpochMs = nowEpochMs,
+            tomorrow = tomorrowForecast,
+            today = todayForecast
         )
     }
 
-    private fun resolveAvalanche(
-        official: AvalancheBulletin?,
-        snow24hCm: Double,
-        snowDepthM: Double,
-        maxGustKmh: Double
-    ): AvalancheBulletin {
-        if (official != null) return official
-        val hasSnow = snowDepthM >= 0.15 || snow24hCm >= 5.0
-        val estimate = if (hasSnow) {
-            when {
-                snow24hCm >= 25.0 || (snow24hCm >= 12.0 && maxGustKmh >= 40.0) ->
-                    "Stima nivo-meteo preliminare: attenzione elevata (accumuli freschi e/o trasporto eolico)."
-                snow24hCm >= 8.0 || maxGustKmh >= 35.0 ->
-                    "Stima nivo-meteo preliminare: prudenza moderata per neve recente o vento."
-                else ->
-                    "Stima nivo-meteo preliminare: nessuna criticità meteorologica immediata rilevata."
+    internal fun buildDayMacroForecast(
+        target: ExcursionTarget,
+        activity: ExcursionActivity,
+        hourly: List<MountainHourlyConsensus>,
+        targetDate: LocalDate
+    ): ExcursionTomorrowForecast? {
+        val dateIso = targetDate.toString()
+        val dayHours = hourly.filter { it.timeIso.startsWith(dateIso) }
+        if (dayHours.isEmpty()) return null
+
+        val bands = ExcursionMacroSlot.entries.mapNotNull { slot ->
+            val bandHours = dayHours.filter { hour ->
+                val h = hour.timeIso.substringAfter('T', "").take(2).toIntOrNull()
+                h != null && h in slot.startHour..slot.endHourInclusive
             }
+            if (bandHours.isEmpty()) return@mapNotNull null
+            buildTimeBand(target, activity, slot, bandHours)
+        }
+        if (bands.isEmpty()) return null
+
+        val rawLabel = targetDate.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALIAN))
+        val dateLabelIt = rawLabel.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(Locale.ITALIAN) else ch.toString()
+        }
+
+        return ExcursionTomorrowForecast(
+            dateIso = dateIso,
+            dateLabelIt = dateLabelIt,
+            overallLevel = bands.maxOfOrNull { it.riskLevel } ?: RiskLevel.LOW,
+            tempMinC = bands.minOf { it.tempMinC },
+            tempMaxC = bands.maxOf { it.tempMaxC },
+            totalPrecipMm = bands.sumOf { it.precipMm },
+            totalSnowfallCm = bands.sumOf { it.snowfallCm },
+            maxGustKmh = bands.maxOf { it.gustMaxKmh },
+            bands = bands
+        )
+    }
+
+    private fun buildTimeBand(
+        target: ExcursionTarget,
+        activity: ExcursionActivity,
+        slot: ExcursionMacroSlot,
+        bandHours: List<MountainHourlyConsensus>
+    ): ExcursionTimeBandForecast {
+        val tempMin = bandHours.minOf { it.tempC }
+        val tempMax = bandHours.maxOf { it.tempC }
+        val apparentMin = bandHours.minOf { it.apparentTempC }
+        val apparentMax = bandHours.maxOf { it.apparentTempC }
+        val precipSum = bandHours.sumOf { it.precipMm }
+        val snowSum = bandHours.sumOf { it.snowfallCm }
+        val maxSnowRate = bandHours.maxOf { it.snowfallCm }
+        val maxPrecipRate = bandHours.maxOf { it.precipMm }
+        val maxCape = bandHours.mapNotNull { it.capeJkg }.maxOrNull() ?: 0.0
+        val minVisM = bandHours.mapNotNull { it.visibilityM }.minOrNull()
+        val windMax = bandHours.maxOf { it.windSpeed10mKmh }
+        val gustMax = bandHours.maxOf { it.windGusts10mKmh }
+        val wind80Max = bandHours.mapNotNull { it.windSpeed80mKmh }.maxOrNull()
+        val effectiveWind = max(gustMax, wind80Max ?: 0.0)
+        val freezingValues = bandHours.mapNotNull { it.freezingLevelM }
+        val freezingAvg = if (freezingValues.isNotEmpty()) freezingValues.average().roundToInt() else null
+        val snowlineMin = bandHours.mapNotNull { it.snowlineM }.minOrNull()
+        val cloudAvg = bandHours.map { it.cloudCoverPercent }.average().roundToInt()
+
+        val freezingRange = if (freezingValues.isNotEmpty()) {
+            freezingValues.min().roundToInt()..freezingValues.max().roundToInt()
         } else {
             null
         }
-        return AvalancheBulletin(
-            isOfficial = false,
-            sourceName = "Bollettino ufficiale",
-            regionName = "Fuori copertura o fuori stagione",
-            dangerLevel = null,
-            dangerLabel = "Non disponibile",
-            summary = "Nessun bollettino ufficiale EAWS/AINEVA attivo per questa zona o stagione.",
-            estimatedNotice = estimate
+        val snowlineValues = bandHours.mapNotNull { it.snowlineM }
+        val snowlineRange = if (snowlineValues.isNotEmpty()) {
+            snowlineValues.min()..snowlineValues.max()
+        } else {
+            null
+        }
+
+        val bandRisks = buildList {
+            add(buildBlizzardRisk(maxSnowRate, snowSum, gustMax, minVisM))
+            add(buildWindRisk(activity, gustMax, wind80Max ?: 0.0, effectiveWind))
+            add(buildStormRisk(activity, maxPrecipRate, maxCape))
+            add(buildThermalRisk(activity, apparentMin, apparentMax))
+            if (minVisM != null) {
+                add(buildVisibilityRisk(activity, minVisM))
+            }
+            add(buildSnowlineRisk(target.peakElevationM, snowlineRange, freezingRange, snowSum))
+        }
+        val topRisk = bandRisks.maxByOrNull { it.level.priority }
+        val riskLevel = topRisk?.level ?: RiskLevel.LOW
+        val riskHighlight = if (riskLevel.priority >= RiskLevel.MODERATE.priority && topRisk != null) {
+            formatBandHighlight(topRisk, gustMax, snowSum, maxCape, apparentMin, minVisM, snowlineMin)
+        } else {
+            null
+        }
+
+        val weatherCode = resolveBandWeatherCode(bandHours, precipSum, snowSum, cloudAvg)
+        return ExcursionTimeBandForecast(
+            slot = slot,
+            weatherCode = weatherCode,
+            conditionLabel = WmoCodeMapper.descriptionIt(weatherCode),
+            tempMinC = tempMin,
+            tempMaxC = tempMax,
+            apparentMinC = apparentMin,
+            precipMm = precipSum,
+            snowfallCm = snowSum,
+            windMaxKmh = windMax,
+            gustMaxKmh = gustMax,
+            wind80mMaxKmh = wind80Max,
+            freezingLevelM = freezingAvg,
+            snowlineM = snowlineMin,
+            cloudCoverPercent = cloudAvg,
+            riskLevel = riskLevel,
+            riskHighlight = riskHighlight,
+            hours = bandHours
         )
     }
 
@@ -300,9 +391,100 @@ object ExcursionRiskEngine {
         )
     }
 
-    private fun isWinterRelevant(activity: ExcursionActivity): Boolean =
-        activity == ExcursionActivity.SKI_TOURING ||
-            activity == ExcursionActivity.PISTE_SKI ||
-            activity == ExcursionActivity.SNOWSHOEING ||
-            activity == ExcursionActivity.ALPINISM
+}
+
+private fun isWinterRelevant(activity: ExcursionActivity): Boolean =
+    activity == ExcursionActivity.SKI_TOURING ||
+        activity == ExcursionActivity.PISTE_SKI ||
+        activity == ExcursionActivity.SNOWSHOEING ||
+        activity == ExcursionActivity.ALPINISM
+
+private fun resolveAnchorDate(window: List<MountainHourlyConsensus>): LocalDate? {
+    val iso = window.firstOrNull()?.timeIso?.take(10) ?: return null
+    return runCatching { LocalDate.parse(iso) }.getOrNull()
+}
+
+private fun resolveMacroDays(
+    target: ExcursionTarget,
+    activity: ExcursionActivity,
+    hourly: List<MountainHourlyConsensus>,
+    window: List<MountainHourlyConsensus>
+): Pair<ExcursionTomorrowForecast?, ExcursionTomorrowForecast?> {
+    val anchorDate = resolveAnchorDate(window) ?: return null to null
+    return ExcursionRiskEngine.buildDayMacroForecast(target, activity, hourly, anchorDate) to
+        ExcursionRiskEngine.buildDayMacroForecast(target, activity, hourly, anchorDate.plusDays(1))
+}
+
+private fun resolveAvalanche(
+    official: AvalancheBulletin?,
+    snow24hCm: Double,
+    snowDepthM: Double,
+    maxGustKmh: Double
+): AvalancheBulletin {
+    if (official != null) return official
+    val hasSnow = snowDepthM >= 0.15 || snow24hCm >= 5.0
+    val estimate = if (hasSnow) {
+        when {
+            snow24hCm >= 25.0 || (snow24hCm >= 12.0 && maxGustKmh >= 40.0) ->
+                "Stima nivo-meteo preliminare: attenzione elevata (accumuli freschi e/o trasporto eolico)."
+            snow24hCm >= 8.0 || maxGustKmh >= 35.0 ->
+                "Stima nivo-meteo preliminare: prudenza moderata per neve recente o vento."
+            else ->
+                "Stima nivo-meteo preliminare: nessuna criticità meteorologica immediata rilevata."
+        }
+    } else {
+        null
+    }
+    return AvalancheBulletin(
+        isOfficial = false,
+        sourceName = "Bollettino ufficiale",
+        regionName = "Fuori copertura o fuori stagione",
+        dangerLevel = null,
+        dangerLabel = "Non disponibile",
+        summary = "Nessun bollettino ufficiale EAWS/AINEVA attivo per questa zona o stagione.",
+        estimatedNotice = estimate
+    )
+}
+
+private fun resolveBandWeatherCode(
+    bandHours: List<MountainHourlyConsensus>,
+    precipMm: Double,
+    snowfallCm: Double,
+    cloudAvg: Int
+): Int {
+    val codes = bandHours.map { it.weatherCode }
+    val stormCode = codes.firstOrNull { WmoCodeMapper.isStorm(it) }
+    val snowCode = codes.firstOrNull { WmoCodeMapper.isSnow(it) }
+    val precipCode = codes.firstOrNull { WmoCodeMapper.isPrecipitation(it) }
+    val fogCode = codes.firstOrNull { it == 45 || it == 48 }
+    return when {
+        stormCode != null -> stormCode
+        snowCode != null && snowfallCm >= 0.1 -> snowCode
+        snowfallCm >= 0.5 -> 73
+        precipCode != null && precipMm >= 0.1 -> precipCode
+        precipMm >= 0.5 -> 61
+        fogCode != null -> fogCode
+        cloudAvg >= 80 -> 3
+        cloudAvg >= 45 -> 2
+        cloudAvg >= 20 -> 1
+        else -> 0
+    }
+}
+
+private fun formatBandHighlight(
+    topRisk: RiskItem,
+    gustMax: Double,
+    snowSum: Double,
+    maxCape: Double,
+    apparentMin: Double,
+    minVisM: Double?,
+    snowlineMin: Int?
+): String = when (topRisk.id) {
+    "wind" -> "Raffiche ${gustMax.roundToInt()} km/h"
+    "blizzard" -> "Neve ${String.format(Locale.US, "%.1f", snowSum)} cm · ${gustMax.roundToInt()} km/h"
+    "storm" -> if (maxCape >= 300.0) "Temporali · CAPE ${maxCape.roundToInt()} J/kg" else topRisk.detail
+    "thermal" -> "Percepita ${apparentMin.roundToInt()}°C"
+    "visibility" -> "Visibilità ${(minVisM ?: 0.0).roundToInt()} m"
+    "snowline" -> if (snowlineMin != null) "Neve da $snowlineMin m" else topRisk.primaryValue
+    else -> topRisk.primaryValue
 }

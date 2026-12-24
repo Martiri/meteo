@@ -65,6 +65,13 @@ fun FloatingBottomBar(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .clip(RoundedCornerShape(999.dp))
+                    .then(
+                        if (selected) {
+                            Modifier.background(palette.accent.copy(alpha = 0.16f))
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab(tab)

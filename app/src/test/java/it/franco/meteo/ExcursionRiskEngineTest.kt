@@ -3,6 +3,7 @@ package it.franco.meteo
 import it.franco.meteo.domain.excursion.AvalancheBulletin
 import it.franco.meteo.domain.excursion.ExcursionActivity
 import it.franco.meteo.domain.excursion.ExcursionConsensusEngine
+import it.franco.meteo.domain.excursion.ExcursionMacroSlot
 import it.franco.meteo.domain.excursion.ExcursionRiskEngine
 import it.franco.meteo.domain.excursion.ExcursionTarget
 import it.franco.meteo.domain.excursion.MountainHourlyConsensus
@@ -11,6 +12,7 @@ import it.franco.meteo.domain.model.RiskLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -170,5 +172,160 @@ class ExcursionRiskEngineTest {
         assertFalse(report.avalanche.isOfficial)
         assertNotNull(report.avalanche.estimatedNotice)
         assertTrue(report.risks.any { it.id == "avalanche" && it.level == RiskLevel.HIGH })
+    }
+
+    @Test
+    fun tomorrowForecastAggregatesFourMacroBands() {
+        val target = ExcursionTarget("Lagazuoi", "Veneto", 46.52, 12.01, 2100, 2750)
+        val hours = listOf(
+            sampleHour().copy(timeIso = "2026-12-25T12:00", epochMs = 1_000_000L),
+            sampleHour(gustKmh = 18.0).copy(
+                timeIso = "2026-12-26T02:00",
+                epochMs = 2_000_000L,
+                tempC = -6.0,
+                apparentTempC = -9.0,
+                weatherCode = 0
+            ),
+            sampleHour(gustKmh = 20.0).copy(
+                timeIso = "2026-12-26T09:00",
+                epochMs = 3_000_000L,
+                tempC = -3.0,
+                apparentTempC = -5.0,
+                weatherCode = 2
+            ),
+            sampleHour(snowfallCm = 3.0, gustKmh = 58.0, visM = 250.0).copy(
+                timeIso = "2026-12-26T15:00",
+                epochMs = 4_000_000L,
+                tempC = -4.0,
+                apparentTempC = -14.0,
+                weatherCode = 73
+            ),
+            sampleHour(gustKmh = 22.0).copy(
+                timeIso = "2026-12-26T20:00",
+                epochMs = 5_000_000L,
+                tempC = -5.0,
+                apparentTempC = -8.0,
+                weatherCode = 3
+            )
+        )
+
+        val report = ExcursionRiskEngine.buildReport(
+            target = target,
+            activity = ExcursionActivity.SKI_TOURING,
+            hourly = hours,
+            officialBulletin = null,
+            nowEpochMs = 1_000_000L
+        )
+        val tomorrow = report.tomorrow
+        assertNotNull(tomorrow)
+        assertEquals("2026-12-26", tomorrow!!.dateIso)
+        assertEquals(4, tomorrow.bands.size)
+        assertEquals(
+            listOf(
+                ExcursionMacroSlot.NIGHT,
+                ExcursionMacroSlot.MORNING,
+                ExcursionMacroSlot.AFTERNOON,
+                ExcursionMacroSlot.EVENING
+            ),
+            tomorrow.bands.map { it.slot }
+        )
+        assertEquals(-6.0, tomorrow.tempMinC, 0.1)
+        assertEquals(-3.0, tomorrow.tempMaxC, 0.1)
+        assertEquals(3.0, tomorrow.totalSnowfallCm, 0.1)
+        assertEquals(58.0, tomorrow.maxGustKmh, 0.1)
+
+        val morning = tomorrow.bands.first { it.slot == ExcursionMacroSlot.MORNING }
+        val afternoon = tomorrow.bands.first { it.slot == ExcursionMacroSlot.AFTERNOON }
+        assertTrue(afternoon.riskLevel.priority > morning.riskLevel.priority)
+        assertNotNull(afternoon.riskHighlight)
+        assertEquals(afternoon.riskLevel, tomorrow.overallLevel)
+        assertEquals(1, afternoon.hours.size)
+        assertEquals("2026-12-26T15:00", afternoon.hours.single().timeIso)
+        assertNotNull(report.today)
+        assertEquals("2026-12-25", report.today!!.dateIso)
+    }
+
+    @Test
+    fun tomorrowForecastIsNullWhenNextDayMissing() {
+        val target = ExcursionTarget("Test", "IT", 46.0, 11.0, 1000, 1500)
+        val report = ExcursionRiskEngine.buildReport(
+            target = target,
+            activity = ExcursionActivity.TREKKING,
+            hourly = listOf(sampleHour().copy(timeIso = "2026-12-25T12:00", epochMs = 1_000_000L)),
+            officialBulletin = null,
+            nowEpochMs = 1_000_000L
+        )
+        assertNull(report.tomorrow)
+    }
+
+    @Test
+    fun consensusPrefersHighResWeatherCodeAndFallsBackPhysically() {
+        val time = "2026-12-26T12:00"
+        val withHighRes = mapOf(
+            time to listOf(
+                MountainModelSample(
+                    modelId = "meteoswiss_icon_ch1",
+                    timeIso = time,
+                    epochMs = 1_000_000L,
+                    weatherCode = 73
+                ),
+                MountainModelSample(
+                    modelId = "gfs_seamless",
+                    timeIso = time,
+                    epochMs = 1_000_000L,
+                    weatherCode = 0
+                )
+            )
+        )
+        assertEquals(73, ExcursionConsensusEngine.merge(withHighRes).single().weatherCode)
+
+        val physicalFallback = mapOf(
+            time to listOf(
+                MountainModelSample(
+                    modelId = "ecmwf_ifs025",
+                    timeIso = time,
+                    epochMs = 1_000_000L,
+                    precipitationMm = 2.0,
+                    capeJkg = 600.0
+                )
+            )
+        )
+        assertEquals(95, ExcursionConsensusEngine.merge(physicalFallback).single().weatherCode)
+    }
+
+    @Test
+    fun clampsNegativePrecipAndSkipsSnowIconOnDryBand() {
+        val time = "2026-12-26T20:00"
+        val merged = ExcursionConsensusEngine.merge(
+            mapOf(
+                time to listOf(
+                    MountainModelSample(
+                        modelId = "meteoswiss_icon_ch1",
+                        timeIso = time,
+                        epochMs = 2_000_000L,
+                        precipitationMm = -0.02,
+                        rainMm = -0.01,
+                        snowfallCm = -0.01,
+                        weatherCode = 71,
+                        cloudCoverPercent = 50
+                    )
+                )
+            )
+        ).single()
+        assertEquals(0.0, merged.precipMm, 0.0001)
+        assertEquals(0.0, merged.rainMm, 0.0001)
+        assertEquals(0.0, merged.snowfallCm, 0.0001)
+
+        val target = ExcursionTarget("Helbronner", "VdA", 45.84, 6.93, 3000, 3462)
+        val report = ExcursionRiskEngine.buildReport(
+            target = target,
+            activity = ExcursionActivity.SKI_TOURING,
+            hourly = listOf(merged),
+            officialBulletin = null,
+            nowEpochMs = 2_000_000L
+        )
+        val band = report.today?.bands?.single()
+        assertNotNull(band)
+        assertEquals(2, band!!.weatherCode)
     }
 }

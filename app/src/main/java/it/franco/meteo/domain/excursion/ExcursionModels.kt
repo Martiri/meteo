@@ -104,7 +104,55 @@ data class MountainHourlyConsensus(
     val windDirDeg: Int,
     val humidityPercent: Int,
     val cloudCoverPercent: Int,
-    val modelsUsed: List<String>
+    val modelsUsed: List<String>,
+    val weatherCode: Int = 0
+)
+
+enum class ExcursionMacroSlot(
+    val labelIt: String,
+    val rangeLabel: String,
+    val startHour: Int,
+    val endHourInclusive: Int,
+    val isDay: Boolean
+) {
+    NIGHT("Notte", "00–06", 0, 5, false),
+    MORNING("Mattina", "06–12", 6, 11, true),
+    AFTERNOON("Pomeriggio", "12–18", 12, 17, true),
+    EVENING("Sera", "18–24", 18, 23, false)
+}
+
+@Immutable
+data class ExcursionTimeBandForecast(
+    val slot: ExcursionMacroSlot,
+    val weatherCode: Int,
+    val conditionLabel: String,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val apparentMinC: Double,
+    val precipMm: Double,
+    val snowfallCm: Double,
+    val windMaxKmh: Double,
+    val gustMaxKmh: Double,
+    val wind80mMaxKmh: Double?,
+    val freezingLevelM: Int?,
+    val snowlineM: Int?,
+    val cloudCoverPercent: Int,
+    val riskLevel: RiskLevel,
+    val riskHighlight: String? = null,
+    val hours: List<MountainHourlyConsensus> = emptyList()
+)
+
+@Immutable
+data class ExcursionTomorrowForecast(
+    val dateIso: String,
+    val dateLabelIt: String,
+    val overallLevel: RiskLevel,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val totalPrecipMm: Double,
+    val totalSnowfallCm: Double,
+    val maxGustKmh: Double,
+    val bands: List<ExcursionTimeBandForecast>
 )
 
 @Immutable
@@ -130,5 +178,7 @@ data class ExcursionReport(
     val snowlineRangeM: IntRange?,
     val freezingLevelRangeM: IntRange?,
     val modelsContributing: List<String>,
-    val fetchedAtEpochMs: Long
+    val fetchedAtEpochMs: Long,
+    val tomorrow: ExcursionTomorrowForecast? = null,
+    val today: ExcursionTomorrowForecast? = null
 )
