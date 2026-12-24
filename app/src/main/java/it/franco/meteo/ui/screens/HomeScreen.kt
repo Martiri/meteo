@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
@@ -42,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +60,7 @@ import it.franco.meteo.domain.model.WeatherAlert
 import it.franco.meteo.domain.model.WeatherBundle
 import it.franco.meteo.domain.model.WindUnit
 import it.franco.meteo.domain.model.WmoCodeMapper
+import it.franco.meteo.ui.components.DayDetailSheet
 import it.franco.meteo.ui.components.WeatherSkeletonLoader
 import it.franco.meteo.ui.components.WeatherVectorIcon
 import it.franco.meteo.ui.components.WindCompass
@@ -85,60 +91,13 @@ fun HomeScreen(
             .statusBarsPadding()
     ) {
         // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenLocations)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (bundle?.location?.isCurrentGps == true) {
-                    Icon(
-                        imageVector = Icons.Rounded.MyLocation,
-                        contentDescription = "GPS",
-                        tint = palette.accent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = bundle?.location?.name ?: "Meteo",
-                    color = palette.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Cambia città",
-                    tint = palette.textMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Aggiorna",
-                        tint = palette.textPrimary
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Impostazioni",
-                        tint = palette.textPrimary
-                    )
-                }
-            }
-        }
+        HomeTopBar(
+            locationName = bundle?.location?.name ?: "Meteo",
+            isCurrentGps = bundle?.location?.isCurrentGps == true,
+            onOpenLocations = onOpenLocations,
+            onRefresh = onRefresh,
+            onOpenSettings = onOpenSettings
+        )
 
         if (isLoading && bundle == null) {
             WeatherSkeletonLoader()
@@ -166,6 +125,10 @@ fun HomeScreen(
             .indexOfFirst { it.epochMs >= bundle.current.updatedAtEpochMs - 3_600_000L }
             .coerceAtLeast(0)
         val upcomingHours = bundle.hourly.drop(startHourIdx).take(36)
+        val haptic = LocalHapticFeedback.current
+        var selectedHourIso by remember(bundle.location.id) { mutableStateOf<String?>(null) }
+        var selectedDay by remember(bundle.location.id) { mutableStateOf<DailyForecast?>(null) }
+        val selectedHour = upcomingHours.firstOrNull { it.timeIso == selectedHourIso }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -227,9 +190,9 @@ fun HomeScreen(
                 }
             }
 
-            // 36h Hourly Strip (enlarged & readable)
+            // 36h Hourly Strip (interactive)
             item(key = "hourly") {
-                SurfaceCard(title = "Previsione oraria") {
+                SurfaceCard(title = "Previsione oraria · tocca un orario per i dettagli") {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp)
@@ -238,17 +201,31 @@ fun HomeScreen(
                             HourlyItem(
                                 hour = hour,
                                 tempUnit = settings.tempUnit,
-                                isNow = index == 0
+                                isNow = index == 0,
+                                isSelected = hour.timeIso == selectedHourIso,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedHourIso = if (selectedHourIso == hour.timeIso) null else hour.timeIso
+                                }
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = selectedHour != null) {
+                        selectedHour?.let { hour ->
+                            HourDetailPanel(
+                                hour = hour,
+                                settings = settings,
+                                onClose = { selectedHourIso = null }
                             )
                         }
                     }
                 }
             }
 
-            // Minimalist Daily Forecast
+            // Minimalist Daily Forecast (clickable)
             item(key = "daily") {
-                SurfaceCard(title = "Prossimi giorni") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SurfaceCard(title = "Prossimi giorni · tocca per le ore") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         bundle.daily.forEachIndexed { index, day ->
                             if (index > 0) {
                                 HorizontalDivider(
@@ -258,7 +235,11 @@ fun HomeScreen(
                             }
                             DailyRow(
                                 day = day,
-                                tempUnit = settings.tempUnit
+                                tempUnit = settings.tempUnit,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedDay = day
+                                }
                             )
                         }
                     }
@@ -365,6 +346,79 @@ fun HomeScreen(
                 }
             }
         }
+
+        selectedDay?.let { day ->
+            DayDetailSheet(
+                day = day,
+                dayHours = bundle.hourly.filter { it.timeIso.startsWith(day.dateIso) },
+                settings = settings,
+                onDismiss = { selectedDay = null }
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeTopBar(
+    locationName: String,
+    isCurrentGps: Boolean,
+    onOpenLocations: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(onClick = onOpenLocations)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isCurrentGps) {
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = "GPS",
+                    tint = palette.accent,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = locationName,
+                color = palette.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Cambia città",
+                tint = palette.textMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onRefresh) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Aggiorna",
+                    tint = palette.textPrimary
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Impostazioni",
+                    tint = palette.textPrimary
+                )
+            }
+        }
     }
 }
 
@@ -432,7 +486,9 @@ private fun AlertBanner(alerts: List<WeatherAlert>) {
 private fun HourlyItem(
     hour: HourlyForecast,
     tempUnit: TempUnit,
-    isNow: Boolean = false
+    isNow: Boolean = false,
+    isSelected: Boolean = false,
+    onClick: () -> Unit = {}
 ) {
     val palette = LocalMeteoPalette.current
     val timeLabel = when {
@@ -442,16 +498,20 @@ private fun HourlyItem(
     }
     val cardModifier = Modifier
         .width(74.dp)
+        .defaultMinSize(minHeight = 48.dp)
         .clip(RoundedCornerShape(16.dp))
         .then(
-            if (isNow) {
-                Modifier
-                    .background(palette.accent.copy(alpha = 0.10f))
+            when {
+                isSelected -> Modifier
+                    .background(palette.accent.copy(alpha = 0.16f))
+                    .border(1.5.dp, palette.accent, RoundedCornerShape(16.dp))
+                isNow -> Modifier
+                    .background(palette.accent.copy(alpha = 0.08f))
                     .border(1.dp, palette.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-            } else {
-                Modifier
+                else -> Modifier
             }
         )
+        .clickable(onClick = onClick)
         .padding(vertical = 12.dp, horizontal = 8.dp)
 
     Column(
@@ -506,16 +566,98 @@ private fun HourlyItem(
 }
 
 @Composable
+private fun HourDetailPanel(
+    hour: HourlyForecast,
+    settings: AppSettings,
+    onClose: () -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    val timeLabel = hour.timeIso.substringAfter("T", "").take(5)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.bgTop.copy(alpha = 0.45f))
+            .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Ore $timeLabel · ${WmoCodeMapper.descriptionIt(hour.weatherCode)}",
+                color = palette.textPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Chiudi dettaglio ora",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            DetailStat("Probabilità", "${hour.precipitationProbability}%")
+            DetailStat(
+                "Pioggia / Neve",
+                "${String.format(Locale.US, "%.1f", hour.precipitationMm)} mm · " +
+                    "${String.format(Locale.US, "%.1f", hour.snowfallCm)} cm"
+            )
+            DetailStat("Percepita", formatTemp(hour.apparentTemperatureC, settings.tempUnit))
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            DetailStat("Vento", "${formatWind(hour.windSpeedKmh, settings.windUnit)} ${windDirectionLabel(hour.windDirectionDeg)}")
+            DetailStat("Raffiche", formatWind(hour.windGustsKmh, settings.windUnit))
+            DetailStat("Umidità / UV", "${hour.humidityPercent}% · ${String.format(Locale.US, "%.1f", hour.uvIndex)}")
+        }
+    }
+}
+
+@Composable
+private fun DetailStat(label: String, value: String) {
+    val palette = LocalMeteoPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text = label, color = palette.textMuted, fontSize = 11.sp)
+        Text(
+            text = value,
+            style = MeteoTypography.tabularCaption.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+            color = palette.textPrimary
+        )
+    }
+}
+
+@Composable
 private fun DailyRow(
     day: DailyForecast,
-    tempUnit: TempUnit
+    tempUnit: TempUnit,
+    onClick: () -> Unit = {}
 ) {
     val palette = LocalMeteoPalette.current
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -531,23 +673,29 @@ private fun DailyRow(
                 text = "${day.precipitationProbabilityMax}%",
                 style = MeteoTypography.tabularCaption.copy(fontSize = 12.sp),
                 color = if (day.precipitationProbabilityMax > 35) palette.accent else palette.textMuted,
-                modifier = Modifier.width(40.dp)
+                modifier = Modifier.width(38.dp)
             )
         } else {
-            Spacer(modifier = Modifier.width(40.dp))
+            Spacer(modifier = Modifier.width(38.dp))
         }
         WeatherVectorIcon(weatherCode = day.weatherCode, isDay = true, size = 20.dp)
         Text(
             text = formatTemp(day.tempMinC, tempUnit),
             style = MeteoTypography.tabularCaption.copy(fontSize = 14.sp),
             color = palette.textMuted,
-            modifier = Modifier.width(34.dp)
+            modifier = Modifier.width(32.dp)
         )
         Text(
             text = formatTemp(day.tempMaxC, tempUnit),
             style = MeteoTypography.tabularBody.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = palette.textPrimary,
-            modifier = Modifier.width(34.dp)
+            modifier = Modifier.width(32.dp)
+        )
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = "Apri dettaglio giorno",
+            tint = palette.textMuted,
+            modifier = Modifier.size(18.dp)
         )
     }
 }

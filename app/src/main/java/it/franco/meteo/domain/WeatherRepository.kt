@@ -7,19 +7,23 @@ import it.franco.meteo.data.local.FavoriteLocationEntity
 import it.franco.meteo.data.local.WeatherCacheEntity
 import it.franco.meteo.data.remote.AirQualityClient
 import it.franco.meteo.data.remote.AlertsClient
+import it.franco.meteo.data.remote.AvalancheClient
 import it.franco.meteo.data.remote.GeocodingClient
 import it.franco.meteo.data.remote.MetNorwayClient
+import it.franco.meteo.data.remote.MountainForecastClient
 import it.franco.meteo.data.remote.OpenMeteoClient
-import it.franco.meteo.data.remote.RadarClient
+import it.franco.meteo.data.remote.PlaceSearchClient
 import it.franco.meteo.domain.consensus.ConsensusEngine
 import it.franco.meteo.domain.consensus.ModelHourlySample
+import it.franco.meteo.domain.excursion.ExcursionActivity
+import it.franco.meteo.domain.excursion.ExcursionConsensusEngine
+import it.franco.meteo.domain.excursion.ExcursionReport
+import it.franco.meteo.domain.excursion.ExcursionRiskEngine
+import it.franco.meteo.domain.excursion.ExcursionTarget
 import it.franco.meteo.domain.model.CurrentWeather
 import it.franco.meteo.domain.model.PressureTrend
-import it.franco.meteo.domain.model.RadarFrame
-import it.franco.meteo.domain.model.RadarSource
 import it.franco.meteo.domain.model.SavedLocation
 import it.franco.meteo.domain.model.WeatherBundle
-import it.franco.meteo.domain.model.WindGridSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -40,7 +44,9 @@ class WeatherRepository(context: Context) {
     private val airQuality = AirQualityClient()
     private val alertsClient = AlertsClient()
     private val geocodingClient = GeocodingClient()
-    private val radarClient = RadarClient()
+    private val placeSearchClient = PlaceSearchClient()
+    private val mountainClient = MountainForecastClient()
+    private val avalancheClient = AvalancheClient()
 
     private val cacheTtlMs = 20 * 60 * 1000L
 
@@ -128,18 +134,45 @@ class WeatherRepository(context: Context) {
         }
     }
 
-    suspend fun fetchRadarFrames(source: RadarSource, dpcProduct: String = "VMI"): List<RadarFrame> =
-        when (source) {
-            RadarSource.DPC_ITALY -> radarClient.fetchDpcItalyFrames(dpcProduct)
-            RadarSource.RAINVIEWER_GLOBAL -> radarClient.fetchRainViewerFrames()
-        }
+    suspend fun searchExcursionPlaces(query: String): List<SavedLocation> =
+        placeSearchClient.searchPlaces(query)
 
-    suspend fun fetchWindGrid(
-        minLat: Double,
-        maxLat: Double,
-        minLon: Double,
-        maxLon: Double
-    ): List<WindGridSnapshot> = openMeteo.fetchWindGrid(minLat, maxLat, minLon, maxLon)
+    suspend fun getExcursionReport(
+        target: ExcursionTarget,
+        activity: ExcursionActivity
+    ): Result<ExcursionReport> = withContext(Dispatchers.IO) {
+        try {
+            coroutineScope {
+                val mountainDeferred = async {
+                    mountainClient.fetchMountainSamples(
+                        lat = target.latitude,
+                        lon = target.longitude,
+                        elevationM = target.peakElevationM
+                    )
+                }
+                val avalancheDeferred = async {
+                    avalancheClient.fetchBulletin(
+                        lat = target.latitude,
+                        lon = target.longitude,
+                        regionHint = target.region.ifBlank { target.name },
+                        peakElevationM = target.peakElevationM
+                    )
+                }
+                val hourly = ExcursionConsensusEngine.merge(mountainDeferred.await())
+                val bulletin = avalancheDeferred.await()
+                Result.success(
+                    ExcursionRiskEngine.buildReport(
+                        target = target,
+                        activity = activity,
+                        hourly = hourly,
+                        officialBulletin = bulletin
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     private suspend fun fetchFreshBundle(location: SavedLocation): WeatherBundle = coroutineScope {
         val openMeteoDeferred = async { openMeteo.fetchMultiModelForecast(location.latitude, location.longitude) }
@@ -186,6 +219,8 @@ class WeatherRepository(context: Context) {
             windSpeedKmh = currentHour.windSpeedKmh,
             windGustsKmh = currentHour.windGustsKmh,
             windDirectionDeg = currentHour.windDirectionDeg,
+            windSpeed80mKmh = currentHour.windSpeed80mKmh,
+            windDirection80mDeg = currentHour.windDirection80mDeg,
             humidityPercent = currentHour.humidityPercent,
             dewPointC = currentHour.temperatureC - ((100 - currentHour.humidityPercent) / 5.0),
             pressureHpa = currentHour.pressureHpa,

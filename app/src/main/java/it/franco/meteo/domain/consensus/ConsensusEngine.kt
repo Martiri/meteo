@@ -26,6 +26,8 @@ data class ModelHourlySample(
     val windSpeedKmh: Double? = null,
     val windGustsKmh: Double? = null,
     val windDirectionDeg: Int? = null,
+    val windSpeed80mKmh: Double? = null,
+    val windDirection80mDeg: Int? = null,
     val humidityPercent: Int? = null,
     val dewPointC: Double? = null,
     val pressureHpa: Double? = null,
@@ -88,64 +90,7 @@ object ConsensusEngine {
     ): List<HourlyForecast> {
         return samplesByTime.entries
             .sortedBy { it.key }
-            .mapNotNull { (timeIso, samples) ->
-                if (samples.isEmpty()) return@mapNotNull null
-                val epochMs = samples.first().epochMs
-                val temps = samples.mapNotNull { s -> s.temperatureC?.let { s.modelId to it } }
-                if (temps.isEmpty()) return@mapNotNull null
-
-                val apparentTemps = samples.mapNotNull { s -> s.apparentTemperatureC?.let { s.modelId to it } }
-                val winds = samples.mapNotNull { s -> s.windSpeedKmh?.let { s.modelId to it } }
-                val gusts = samples.mapNotNull { s -> s.windGustsKmh?.let { s.modelId to it } }
-                val dirs = samples.mapNotNull { s -> s.windDirectionDeg?.let { s.modelId to it } }
-                val humidities = samples.mapNotNull { s -> s.humidityPercent?.let { s.modelId to it.toDouble() } }
-                val pressures = samples.mapNotNull { s -> s.pressureHpa?.let { s.modelId to it } }
-                val uvs = samples.mapNotNull { s -> s.uvIndex?.let { s.modelId to it } }
-                val precips = samples.mapNotNull { s -> s.precipitationMm?.let { s.modelId to it } }
-                val snowfalls = samples.mapNotNull { s -> s.snowfallCm?.let { s.modelId to it } }
-                val codes = samples.mapNotNull { s -> s.weatherCode?.let { s.modelId to it } }
-                val cloudCovers = samples.mapNotNull { s -> s.cloudCoverPercent?.let { s.modelId to it.toDouble() } }
-                val isDay = samples.firstOrNull { it.isDay != null }?.isDay ?: true
-
-                val precipInputs = samples.map {
-                    PrecipModelInput(
-                        modelId = it.modelId,
-                        declaredProb = it.precipitationProbability,
-                        precipMm = it.precipitationMm,
-                        snowfallCm = it.snowfallCm
-                    )
-                }
-                val consensusProb = computeWeightedPrecipProbability(precipInputs)
-                val consensusTemp = weightedAverageOrZero(temps)
-                val consensusPrecip = weightedAverageOrZero(precips)
-                val consensusSnow = weightedAverageOrZero(snowfalls)
-                val weightedCloud = if (cloudCovers.isNotEmpty()) weightedAverageOrZero(cloudCovers).roundToInt() else null
-                val consensusCode = voteWeatherCode(
-                    weightedCodes = codes,
-                    consensusPrecipProb = consensusProb,
-                    cloudCoverPercent = weightedCloud,
-                    temperatureC = consensusTemp,
-                    snowfallCm = consensusSnow
-                )
-
-                HourlyForecast(
-                    timeIso = timeIso,
-                    epochMs = epochMs,
-                    temperatureC = consensusTemp,
-                    apparentTemperatureC = if (apparentTemps.isNotEmpty()) weightedAverageOrZero(apparentTemps) else consensusTemp,
-                    weatherCode = consensusCode,
-                    isDay = isDay,
-                    precipitationProbability = consensusProb,
-                    precipitationMm = consensusPrecip,
-                    snowfallCm = consensusSnow,
-                    windSpeedKmh = weightedAverageOrZero(winds),
-                    windGustsKmh = if (gusts.isNotEmpty()) weightedAverageOrZero(gusts) else weightedAverageOrZero(winds),
-                    windDirectionDeg = weightedCircularMeanDeg(dirs),
-                    humidityPercent = weightedAverageOrZero(humidities).roundToInt().coerceIn(0, 100),
-                    pressureHpa = if (pressures.isNotEmpty()) weightedAverageOrZero(pressures) else 1013.0,
-                    uvIndex = if (uvs.isNotEmpty()) weightedAverageOrZero(uvs) else 0.0
-                )
-            }
+            .mapNotNull { (timeIso, samples) -> mergeSingleHourly(timeIso, samples) }
     }
 
     fun mergeDaily(
@@ -437,3 +382,56 @@ private fun pickBestPrecipCode(candidates: List<Pair<String, Int>>): Int {
 
 private fun extractHour(timeIso: String): Int =
     timeIso.substringAfter("T", "").take(2).toIntOrNull() ?: 12
+
+private fun hourlyField(
+    samples: List<ModelHourlySample>,
+    selector: (ModelHourlySample) -> Double?
+): List<Pair<String, Double>> =
+    samples.mapNotNull { s -> selector(s)?.let { s.modelId to it } }
+
+private fun mergeSingleHourly(
+    timeIso: String,
+    samples: List<ModelHourlySample>
+): HourlyForecast? {
+    if (samples.isEmpty()) return null
+    val temps = hourlyField(samples) { it.temperatureC }
+    if (temps.isEmpty()) return null
+    val apparentTemps = hourlyField(samples) { it.apparentTemperatureC }
+    val winds = hourlyField(samples) { it.windSpeedKmh }
+    val gusts = hourlyField(samples) { it.windGustsKmh }
+    val dirs = samples.mapNotNull { s -> s.windDirectionDeg?.let { s.modelId to it } }
+    val winds80m = hourlyField(samples) { it.windSpeed80mKmh }
+    val dirs80m = samples.mapNotNull { s -> s.windDirection80mDeg?.let { s.modelId to it } }
+    val pressures = hourlyField(samples) { it.pressureHpa }
+    val cloudCovers = hourlyField(samples) { it.cloudCoverPercent?.toDouble() }
+    val codes = samples.mapNotNull { s -> s.weatherCode?.let { s.modelId to it } }
+    val precipInputs = samples.map {
+        PrecipModelInput(it.modelId, it.precipitationProbability, it.precipitationMm, it.snowfallCm)
+    }
+    val prob = ConsensusEngine.computeWeightedPrecipProbability(precipInputs)
+    val temp = ConsensusEngine.weightedAverageOrZero(temps)
+    val snow = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.snowfallCm })
+    val cloud = if (cloudCovers.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(cloudCovers).roundToInt() else null
+    val wind = ConsensusEngine.weightedAverageOrZero(winds)
+
+    return HourlyForecast(
+        timeIso = timeIso,
+        epochMs = samples.first().epochMs,
+        temperatureC = temp,
+        apparentTemperatureC = if (apparentTemps.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(apparentTemps) else temp,
+        weatherCode = ConsensusEngine.voteWeatherCode(codes, prob, cloud, temp, snow),
+        isDay = samples.firstOrNull { it.isDay != null }?.isDay ?: true,
+        precipitationProbability = prob,
+        precipitationMm = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.precipitationMm }),
+        snowfallCm = snow,
+        windSpeedKmh = wind,
+        windGustsKmh = if (gusts.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(gusts) else wind,
+        windDirectionDeg = ConsensusEngine.weightedCircularMeanDeg(dirs),
+        windSpeed80mKmh = if (winds80m.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(winds80m) else null,
+        windDirection80mDeg = if (dirs80m.isNotEmpty()) ConsensusEngine.weightedCircularMeanDeg(dirs80m) else null,
+        humidityPercent = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.humidityPercent?.toDouble() })
+            .roundToInt().coerceIn(0, 100),
+        pressureHpa = if (pressures.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(pressures) else 1013.0,
+        uvIndex = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.uvIndex })
+    )
+}

@@ -8,7 +8,8 @@ Scarica l'ultima versione firmata direttamente dalla pagina Releases:
 
 ## Funzionalità principali
 - **Consenso Multi-Modello**: combina in background ECMWF IFS, ICON-EU, Météo-France AROME, GFS (Open-Meteo) e MET Norway.
-- **Radar Precipitazioni**: Italia HD (Protezione Civile Radar-DPC v2, CC-BY-SA 4.0) e Globale (RainViewer v2).
-- **Mappa Vento Animata**: particelle del vento su griglia oraria fino a +48h.
+- **Meteo Interattivo**: dettaglio orario cliccabile e Bottom Sheet dedicato per i giorni futuri con grafico probabilità precipitazioni.
+- **Dashboard Vento**: bussola 360° animata, scala Beaufort (0–12), confronto 10m vs 80m, allerte e grafico 48h interattivo.
+- **Escursioni & Montagna**: 8 profili sportivi, ricerca cime/rifugi, selettore quota, importazione tracce `.gpx`, consenso multi-modello neve/pioggia/vento/CAPE (ICON-CH1, ICON-2I, ICON-D2, AROME, ECMWF, GFS), bollettini valanghe ufficiali EAWS (AINEVA/EUREGIO CAAMLv6) e schede informative sulle scale.
 - **Aria & UV**: Indice Europeo Qualità Aria (EAQI), PM2.5, PM10, NO₂, O₃, UV 24h e pollini.
 - **Allerte & Widget**: feed ufficiale MeteoAlarm Italia (CAP), notifiche background WorkManager e widget Jetpack Glance.

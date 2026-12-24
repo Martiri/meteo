@@ -90,9 +90,10 @@ jobs:
           APK_VERSIONED="Meteo-v${VERSION}.apk"
           APK_LATEST="meteo-latest.apk"
           NOTES="### Meteo ${TAG} (Android 9–16)
-          - Previsioni multi-modello senza pubblicità né API key (ECMWF, ICON-EU, AROME, GFS, MET Norway).
-          - Radar precipitazioni Italia HD (Protezione Civile Radar-DPC v2) + Globale (RainViewer v2).
-          - Mappa vento animata, Qualità dell'Aria (EAQI), UV, pollini, allerte MeteoAlarm Italia, widget Home Screen e notifiche."
+          - Architettura leggera senza MapLibre: 4 tab (Meteo, Vento, Escursioni, Aria).
+          - Meteo interattivo 10gg (HourDetailPanel + DayDetailSheet) con consenso multi-fonte Open-Meteo + MET Norway.
+          - Dashboard Vento 10m/80m con bussola 360° (N/E/S/O), scala Beaufort 0–12, allerte vento e grafico 48h.
+          - Sezione Escursioni multi-modello (6 modelli con priorità high-res alpina), bollettini valanghe ufficiali EAWS/CAAMLv6 (AINEVA + EUREGIO con filtro regionID e quota), import GPX, 8 sport e schede scale esperte."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_VERSIONED" "$APK_LATEST" --clobber

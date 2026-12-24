@@ -23,11 +23,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import it.franco.meteo.ui.components.FloatingBottomBar
 import it.franco.meteo.ui.components.MeteoTab
 import it.franco.meteo.ui.screens.AirQualityScreen
+import it.franco.meteo.ui.screens.ExcursionActions
+import it.franco.meteo.ui.screens.ExcursionsScreen
 import it.franco.meteo.ui.screens.HomeScreen
 import it.franco.meteo.ui.screens.LocationsSheet
-import it.franco.meteo.ui.screens.RadarScreen
 import it.franco.meteo.ui.screens.SettingsScreen
-import it.franco.meteo.ui.screens.WindMapScreen
+import it.franco.meteo.ui.screens.WindDashboardScreen
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTheme
 
@@ -45,10 +46,12 @@ class MainActivity : ComponentActivity() {
             val savedLocations by vm.savedLocations.collectAsState()
             val searchResults by vm.searchResults.collectAsState()
             val activeLocation by vm.activeLocation.collectAsState()
-            val radarSource by vm.radarSource.collectAsState()
-            val dpcProduct by vm.dpcProduct.collectAsState()
-            val radarFrames by vm.radarFrames.collectAsState()
-            val windSnapshots by vm.windSnapshots.collectAsState()
+            val excursionTarget by vm.excursionTarget.collectAsState()
+            val excursionActivity by vm.excursionActivity.collectAsState()
+            val excursionReport by vm.excursionReport.collectAsState()
+            val excursionLoading by vm.excursionLoading.collectAsState()
+            val excursionError by vm.excursionError.collectAsState()
+            val excursionSearchResults by vm.excursionSearchResults.collectAsState()
 
             var selectedTab by remember { mutableStateOf(MeteoTab.METEO) }
             var showLocations by remember { mutableStateOf(false) }
@@ -97,9 +100,6 @@ class MainActivity : ComponentActivity() {
                             onNotifyRainChange = vm::setNotifyRain
                         )
                     } else {
-                        val lat = activeLocation?.latitude ?: 44.4949
-                        val lon = activeLocation?.longitude ?: 11.3426
-
                         when (selectedTab) {
                             MeteoTab.METEO -> HomeScreen(
                                 bundle = bundle,
@@ -110,21 +110,25 @@ class MainActivity : ComponentActivity() {
                                 onOpenSettings = { showSettings = true },
                                 onRefresh = vm::refreshCurrent
                             )
-                            MeteoTab.RADAR -> RadarScreen(
-                                latitude = lat,
-                                longitude = lon,
-                                frames = radarFrames,
-                                source = radarSource,
-                                dpcProduct = dpcProduct,
-                                onSourceChange = vm::loadRadarFrames
+                            MeteoTab.VENTO -> WindDashboardScreen(
+                                bundle = bundle,
+                                settings = settings
                             )
-                            MeteoTab.VENTO -> WindMapScreen(
-                                latitude = lat,
-                                longitude = lon,
-                                current = bundle?.current,
-                                snapshots = windSnapshots,
-                                settings = settings,
-                                onLoadGrid = vm::loadWindGrid
+                            MeteoTab.ESCURSIONI -> ExcursionsScreen(
+                                target = excursionTarget,
+                                activity = excursionActivity,
+                                report = excursionReport,
+                                isLoading = excursionLoading,
+                                errorMessage = excursionError,
+                                searchResults = excursionSearchResults,
+                                actions = ExcursionActions(
+                                    onSelectActivity = vm::selectExcursionActivity,
+                                    onUpdateElevation = vm::updateExcursionElevation,
+                                    onSearchPlaces = vm::searchExcursionPlaces,
+                                    onSelectPlace = vm::selectExcursionPlace,
+                                    onImportGpx = vm::importExcursionGpx,
+                                    onRefresh = vm::refreshExcursionReport
+                                )
                             )
                             MeteoTab.ARIA -> AirQualityScreen(
                                 airQuality = bundle?.airQuality,

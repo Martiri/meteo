@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import kotlin.math.roundToInt
 
 class GeocodingClient(
     private val client: OkHttpClient = HttpClientProvider.client
@@ -40,6 +41,7 @@ class GeocodingClient(
             val country = obj.optString("country", "")
             val lat = obj.optDouble("latitude", Double.NaN)
             val lon = obj.optDouble("longitude", Double.NaN)
+            val elev = obj.optDouble("elevation", Double.NaN).takeIf { !it.isNaN() }?.roundToInt()
             if (name.isNotBlank() && !lat.isNaN() && !lon.isNaN()) {
                 list.add(
                     SavedLocation(
@@ -47,7 +49,8 @@ class GeocodingClient(
                         region = region,
                         country = country,
                         latitude = lat,
-                        longitude = lon
+                        longitude = lon,
+                        elevationM = elev
                     )
                 )
             }

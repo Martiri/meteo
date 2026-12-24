@@ -14,7 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Eco
-import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,8 +32,8 @@ import it.franco.meteo.ui.theme.LocalMeteoPalette
 
 enum class MeteoTab(val label: String, val icon: ImageVector) {
     METEO("Meteo", Icons.Rounded.WbSunny),
-    RADAR("Radar", Icons.Rounded.Radar),
     VENTO("Vento", Icons.Rounded.Air),
+    ESCURSIONI("Escursioni", Icons.Rounded.Terrain),
     ARIA("Aria", Icons.Rounded.Eco)
 }
 

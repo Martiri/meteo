@@ -2,8 +2,6 @@ package it.franco.meteo.data.remote
 
 import it.franco.meteo.domain.consensus.ModelDailySample
 import it.franco.meteo.domain.consensus.ModelHourlySample
-import it.franco.meteo.domain.model.WindGridPoint
-import it.franco.meteo.domain.model.WindGridSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -37,7 +35,8 @@ class OpenMeteoClient(
                 "?latitude=${formatCoord(lat)}&longitude=${formatCoord(lon)}" +
                 "&hourly=temperature_2m,apparent_temperature,relative_humidity_2m," +
                 "dew_point_2m,precipitation_probability,precipitation,snowfall,weather_code," +
-                "pressure_msl,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day" +
+                "pressure_msl,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m," +
+                "wind_speed_80m,wind_direction_80m,uv_index,is_day" +
                 "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset," +
                 "uv_index_max,precipitation_sum,snowfall_sum,precipitation_probability_max," +
                 "wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant" +
@@ -52,40 +51,6 @@ class OpenMeteoClient(
                 parseMultiModelJson(body)
             }
         }
-
-    suspend fun fetchWindGrid(
-        minLat: Double,
-        maxLat: Double,
-        minLon: Double,
-        maxLon: Double
-    ): List<WindGridSnapshot> = withContext(Dispatchers.IO) {
-        val gridSize = 5
-        val lats = mutableListOf<Double>()
-        val lons = mutableListOf<Double>()
-        val latStep = (maxLat - minLat).coerceAtLeast(0.4) / (gridSize - 1)
-        val lonStep = (maxLon - minLon).coerceAtLeast(0.4) / (gridSize - 1)
-
-        for (i in 0 until gridSize) {
-            for (j in 0 until gridSize) {
-                lats.add(minLat + i * latStep)
-                lons.add(minLon + j * lonStep)
-            }
-        }
-
-        val latParam = lats.joinToString(",") { formatCoord(it) }
-        val lonParam = lons.joinToString(",") { formatCoord(it) }
-        val url = "https://api.open-meteo.com/v1/forecast" +
-            "?latitude=$latParam&longitude=$lonParam" +
-            "&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m" +
-            "&forecast_days=2&timezone=auto"
-
-        val request = Request.Builder().url(url).build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use emptyList()
-            val body = response.body?.string() ?: return@use emptyList()
-            parseWindGridJson(body)
-        }
-    }
 
     internal fun parseMultiModelJson(jsonStr: String): OpenMeteoMultiModelResult {
         val root = JSONObject(jsonStr)
@@ -120,6 +85,8 @@ class OpenMeteoClient(
                             windSpeedKmh = hourlyObj.optDoubleAt("wind_speed_10m_$model", i),
                             windGustsKmh = hourlyObj.optDoubleAt("wind_gusts_10m_$model", i),
                             windDirectionDeg = hourlyObj.optIntAt("wind_direction_10m_$model", i),
+                            windSpeed80mKmh = hourlyObj.optDoubleAt("wind_speed_80m_$model", i),
+                            windDirection80mDeg = hourlyObj.optIntAt("wind_direction_80m_$model", i),
                             humidityPercent = hourlyObj.optIntAt("relative_humidity_2m_$model", i),
                             dewPointC = hourlyObj.optDoubleAt("dew_point_2m_$model", i),
                             pressureHpa = hourlyObj.optDoubleAt("pressure_msl_$model", i),
@@ -166,51 +133,6 @@ class OpenMeteoClient(
         }
 
         return OpenMeteoMultiModelResult(hourlyByTime, dailyByDate)
-    }
-
-    internal fun parseWindGridJson(jsonStr: String): List<WindGridSnapshot> {
-        val trimmed = jsonStr.trim()
-        val array = if (trimmed.startsWith("[")) {
-            JSONArray(trimmed)
-        } else {
-            JSONArray().apply { put(JSONObject(trimmed)) }
-        }
-        if (array.length() == 0) return emptyList()
-
-        val firstHourly = array.getJSONObject(0).optJSONObject("hourly") ?: return emptyList()
-        val times = firstHourly.optJSONArray("time") ?: return emptyList()
-        val maxHours = minOf(times.length(), 48)
-
-        val snapshots = mutableListOf<WindGridSnapshot>()
-        for (h in 0 until maxHours step 3) {
-            val timeStr = times.getString(h)
-            val label = if (timeStr.length >= 16) timeStr.substring(11, 16) else timeStr
-            val points = mutableListOf<WindGridPoint>()
-
-            for (p in 0 until array.length()) {
-                val item = array.getJSONObject(p)
-                val lat = item.optDouble("latitude", Double.NaN)
-                val lon = item.optDouble("longitude", Double.NaN)
-                val hourly = item.optJSONObject("hourly") ?: continue
-                val speed = hourly.optDoubleAt("wind_speed_10m", h) ?: continue
-                val dir = hourly.optIntAt("wind_direction_10m", h) ?: 0
-                val gusts = hourly.optDoubleAt("wind_gusts_10m", h) ?: speed
-                if (!lat.isNaN() && !lon.isNaN()) {
-                    points.add(WindGridPoint(lat, lon, speed, gusts, dir))
-                }
-            }
-
-            if (points.isNotEmpty()) {
-                snapshots.add(
-                    WindGridSnapshot(
-                        hourLabel = label,
-                        offsetHours = h,
-                        points = points
-                    )
-                )
-            }
-        }
-        return snapshots
     }
 
     private fun JSONObject.optDoubleAt(key: String, index: Int): Double? {

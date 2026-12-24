@@ -10,6 +10,7 @@ data class SavedLocation(
     val country: String = "Italia",
     val latitude: Double,
     val longitude: Double,
+    val elevationM: Int? = null,
     val isCurrentGps: Boolean = false,
     val isDefault: Boolean = false,
     val sortOrder: Int = 0
@@ -27,6 +28,8 @@ data class CurrentWeather(
     val windSpeedKmh: Double,
     val windGustsKmh: Double,
     val windDirectionDeg: Int,
+    val windSpeed80mKmh: Double? = null,
+    val windDirection80mDeg: Int? = null,
     val humidityPercent: Int,
     val dewPointC: Double,
     val pressureHpa: Double,
@@ -56,6 +59,8 @@ data class HourlyForecast(
     val windSpeedKmh: Double,
     val windGustsKmh: Double,
     val windDirectionDeg: Int,
+    val windSpeed80mKmh: Double? = null,
+    val windDirection80mDeg: Int? = null,
     val humidityPercent: Int,
     val pressureHpa: Double,
     val uvIndex: Double
@@ -132,36 +137,6 @@ data class WeatherBundle(
     val alerts: List<WeatherAlert>,
     val fetchedAtEpochMs: Long,
     val isFromCache: Boolean = false
-)
-
-enum class RadarSource {
-    DPC_ITALY,
-    RAINVIEWER_GLOBAL
-}
-
-@Immutable
-data class RadarFrame(
-    val timestampEpochMs: Long,
-    val label: String,
-    val tileUrlTemplate: String,
-    val maxZoom: Int,
-    val source: RadarSource
-)
-
-@Immutable
-data class WindGridPoint(
-    val lat: Double,
-    val lon: Double,
-    val speedKmh: Double,
-    val gustsKmh: Double,
-    val directionDeg: Int
-)
-
-@Immutable
-data class WindGridSnapshot(
-    val hourLabel: String,
-    val offsetHours: Int,
-    val points: List<WindGridPoint>
 )
 
 enum class ThemeMode {
