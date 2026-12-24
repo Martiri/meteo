@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -17,6 +18,7 @@ data class MeteoPalette(
     val bgTop: Color,
     val bgBottom: Color,
     val bgSurface: Color,
+    val bgSheet: Color,
     val bgGlass: Color,
     val borderSubtle: Color,
     val borderGlass: Color,
@@ -39,6 +41,7 @@ fun amoledPalette(): MeteoPalette = MeteoPalette(
     bgTop = Color(0xFF09090B),
     bgBottom = Color(0xFF09090B),
     bgSurface = Color(0xFF121215),
+    bgSheet = Color(0xFF121215),
     bgGlass = Color(0xB8121215),
     borderSubtle = Color(0xFF27272A),
     borderGlass = Color(0x14FFFFFF),
@@ -83,6 +86,7 @@ fun atmosphericPalette(weatherCode: Int, isDay: Boolean): MeteoPalette {
         bgTop = top,
         bgBottom = bottom,
         bgSurface = Color(0x14FFFFFF),
+        bgSheet = Color(0x14FFFFFF).compositeOver(bottom),
         bgGlass = Color(0xB8121215),
         borderSubtle = Color(0x1FFFFFFF),
         borderGlass = Color(0x1FFFFFFF),
@@ -137,7 +141,7 @@ fun MeteoTheme(
             colorScheme = androidx.compose.material3.darkColorScheme(
                 primary = palette.accent,
                 background = palette.bgBottom,
-                surface = palette.bgSurface,
+                surface = palette.bgSheet,
                 onPrimary = Color(0xFF09090B),
                 onBackground = palette.textPrimary,
                 onSurface = palette.textPrimary

@@ -82,8 +82,9 @@ fun DayDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.bgSurface,
-        contentColor = palette.textPrimary
+        containerColor = palette.bgSheet,
+        contentColor = palette.textPrimary,
+        scrimColor = Color(0x99000000)
     ) {
         Column(
             modifier = Modifier
