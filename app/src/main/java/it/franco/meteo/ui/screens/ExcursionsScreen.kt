@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,6 +111,7 @@ fun ExcursionsScreen(
     var activeScaleInfo by remember { mutableStateOf<ExpertScaleId?>(null) }
     var showSearchSheet by remember { mutableStateOf(false) }
     var selectedBandDetail by remember { mutableStateOf<Pair<String, ExcursionTimeBandForecast>?>(null) }
+    var showTomorrow by rememberSaveable { mutableStateOf(true) }
 
     val gpxLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -280,6 +282,8 @@ fun ExcursionsScreen(
                             today = report.today,
                             tomorrow = report.tomorrow,
                             peakElevationM = report.target.peakElevationM,
+                            showTomorrow = showTomorrow,
+                            onShowTomorrowChange = { showTomorrow = it },
                             onSelectBand = { dayLabel, band ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 selectedBandDetail = dayLabel to band
@@ -518,12 +522,11 @@ private fun MacroBandsForecastCard(
     today: ExcursionTomorrowForecast?,
     tomorrow: ExcursionTomorrowForecast?,
     peakElevationM: Int,
+    showTomorrow: Boolean,
+    onShowTomorrowChange: (Boolean) -> Unit,
     onSelectBand: (dayLabel: String, band: ExcursionTimeBandForecast) -> Unit
 ) {
     val palette = LocalMeteoPalette.current
-    var showTomorrow by remember(tomorrow != null, today != null) {
-        mutableStateOf(tomorrow != null)
-    }
     val activeDay = if (showTomorrow) tomorrow ?: today else today ?: tomorrow
     if (activeDay == null) return
     val overallColor = riskColor(activeDay.overallLevel)
@@ -583,13 +586,13 @@ private fun MacroBandsForecastCard(
                 DaySwitchChip(
                     label = "Oggi",
                     selected = !showTomorrow,
-                    onClick = { showTomorrow = false },
+                    onClick = { onShowTomorrowChange(false) },
                     modifier = Modifier.weight(1f)
                 )
                 DaySwitchChip(
                     label = "Domani",
                     selected = showTomorrow,
-                    onClick = { showTomorrow = true },
+                    onClick = { onShowTomorrowChange(true) },
                     modifier = Modifier.weight(1f)
                 )
             }
