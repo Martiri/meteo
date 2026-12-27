@@ -61,6 +61,8 @@ import it.franco.meteo.domain.model.WindUnit
 import it.franco.meteo.domain.model.WmoCodeMapper
 import it.franco.meteo.ui.components.DailyTempRangeBar
 import it.franco.meteo.ui.components.DayDetailSheet
+import it.franco.meteo.ui.components.GlassIconButton
+import it.franco.meteo.ui.components.GlassTier
 import it.franco.meteo.ui.components.HomeConsensusBadge
 import it.franco.meteo.ui.components.HourlyTemperatureSparkline
 import it.franco.meteo.ui.components.ObservedStationChip
@@ -68,6 +70,7 @@ import it.franco.meteo.ui.components.UvScaleBar
 import it.franco.meteo.ui.components.WeatherSkeletonLoader
 import it.franco.meteo.ui.components.WeatherVectorIcon
 import it.franco.meteo.ui.components.WindCompass
+import it.franco.meteo.ui.components.solidGlassSurface
 import it.franco.meteo.ui.components.windDirectionLabel
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
@@ -237,7 +240,8 @@ private fun HomeHeroSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .solidGlassSurface(26.dp, palette, elevationTier = GlassTier.HERO)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
@@ -417,7 +421,7 @@ private fun HomeTopBar(
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .solidGlassSurface(999.dp, palette, elevationTier = GlassTier.STANDARD)
                 .clickable(onClick = onOpenLocations)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -444,21 +448,17 @@ private fun HomeTopBar(
                 modifier = Modifier.size(20.dp)
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onRefresh) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Aggiorna",
-                    tint = palette.textPrimary
-                )
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Impostazioni",
-                    tint = palette.textPrimary
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassIconButton(
+                icon = Icons.Rounded.Refresh,
+                contentDescription = "Aggiorna",
+                onClick = onRefresh
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.Settings,
+                contentDescription = "Impostazioni",
+                onClick = onOpenSettings
+            )
         }
     }
 }
@@ -759,9 +759,7 @@ fun SurfaceCard(
     val palette = LocalMeteoPalette.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, elevationTier = GlassTier.STANDARD)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

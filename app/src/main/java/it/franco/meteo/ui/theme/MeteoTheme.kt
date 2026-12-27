@@ -29,7 +29,9 @@ data class MeteoPalette(
     val accent: Color,
     val success: Color,
     val warning: Color,
-    val danger: Color
+    val danger: Color,
+    val orbPrimary: Color = Color(0x3338BDF8),
+    val orbSecondary: Color = Color(0x18FBBF24)
 ) {
     val backgroundBrush: Brush
         get() = Brush.verticalGradient(
@@ -58,7 +60,9 @@ fun amoledPalette(): MeteoPalette = MeteoPalette(
     accent = Color(0xFF38BDF8),
     success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
-    danger = Color(0xFFFB7185)
+    danger = Color(0xFFFB7185),
+    orbPrimary = Color(0x2238BDF8),
+    orbSecondary = Color(0x1434D399)
 )
 
 fun atmosphericPalette(weatherCode: Int, isDay: Boolean): MeteoPalette {
@@ -89,6 +93,13 @@ fun atmosphericPalette(weatherCode: Int, isDay: Boolean): MeteoPalette {
             Color(0xFF8ED5FF)
         )
     }
+    val (orb1, orb2) = when {
+        WmoCodeMapper.isStorm(weatherCode) -> Color(0x307DD3FC) to Color(0x28F97316)
+        WmoCodeMapper.isSnow(weatherCode) -> Color(0x38BAE6FD) to Color(0x28818CF8)
+        WmoCodeMapper.isPrecipitation(weatherCode) -> Color(0x3838BDF8) to Color(0x2414B8A6)
+        !isDay -> Color(0x2E38BDF8) to Color(0x226366F1)
+        else -> Color(0x4038BDF8) to Color(0x22FBBF24)
+    }
 
     return MeteoPalette(
         bgTop = top,
@@ -105,7 +116,9 @@ fun atmosphericPalette(weatherCode: Int, isDay: Boolean): MeteoPalette {
         accent = accent,
         success = Color(0xFF34D399),
         warning = Color(0xFFFBBF24),
-        danger = Color(0xFFFB7185)
+        danger = Color(0xFFFB7185),
+        orbPrimary = orb1,
+        orbSecondary = orb2
     )
 }
 
@@ -131,6 +144,33 @@ object MeteoTypography {
         fontWeight = FontWeight.Normal,
         fontFeatureSettings = "tnum"
     )
+}
+
+@Composable
+fun AtmosphericGlassBackdrop(modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
+    val palette = LocalMeteoPalette.current
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.orbPrimary, Color.Transparent),
+                center = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.06f),
+                radius = w * 0.95f
+            ),
+            radius = w * 0.95f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.06f)
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette.orbSecondary, Color.Transparent),
+                center = androidx.compose.ui.geometry.Offset(w * 0.94f, h * 0.28f),
+                radius = w * 0.78f
+            ),
+            radius = w * 0.78f,
+            center = androidx.compose.ui.geometry.Offset(w * 0.94f, h * 0.28f)
+        )
+    }
 }
 
 @Composable

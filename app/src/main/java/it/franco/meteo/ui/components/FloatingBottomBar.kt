@@ -22,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -52,8 +54,16 @@ fun FloatingBottomBar(
             .padding(horizontal = 20.dp, vertical = 12.dp)
             .fillMaxWidth()
             .clip(RoundedCornerShape(999.dp))
-            .background(palette.bgGlass)
-            .border(1.dp, palette.borderGlass, RoundedCornerShape(999.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.09f), palette.bgGlass, palette.bgSurfaceLow.copy(alpha = 0.94f))
+                )
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.07f))),
+                RoundedCornerShape(999.dp)
+            )
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
@@ -67,7 +77,13 @@ fun FloatingBottomBar(
                     .clip(RoundedCornerShape(999.dp))
                     .then(
                         if (selected) {
-                            Modifier.background(palette.accent.copy(alpha = 0.16f))
+                            Modifier
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(palette.accent.copy(alpha = 0.26f), palette.accent.copy(alpha = 0.14f))
+                                    )
+                                )
+                                .border(1.dp, palette.accent.copy(alpha = 0.50f), RoundedCornerShape(999.dp))
                         } else {
                             Modifier
                         }

@@ -12,10 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,6 +23,9 @@ import it.franco.meteo.domain.model.AppSettings
 import it.franco.meteo.domain.model.TempUnit
 import it.franco.meteo.domain.model.ThemeMode
 import it.franco.meteo.domain.model.WindUnit
+import it.franco.meteo.ui.components.GlassIconButton
+import it.franco.meteo.ui.components.GlassSegmentedControl
+import it.franco.meteo.ui.components.GlassSwitch
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 
 @Composable
@@ -47,20 +46,18 @@ fun SettingsScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Indietro",
-                    tint = palette.textPrimary
-                )
-            }
+            GlassIconButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Indietro",
+                onClick = onBack
+            )
             Text(
                 text = "Impostazioni",
                 color = palette.textPrimary,
@@ -70,56 +67,40 @@ fun SettingsScreen(
         }
 
         SurfaceCard(title = "Aspetto") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = settings.themeMode == ThemeMode.ATMOSPHERIC,
-                    onClick = { onThemeChange(ThemeMode.ATMOSPHERIC) },
-                    label = { Text("Atmosferico") }
-                )
-                FilterChip(
-                    selected = settings.themeMode == ThemeMode.AMOLED_DARK,
-                    onClick = { onThemeChange(ThemeMode.AMOLED_DARK) },
-                    label = { Text("Dark AMOLED") }
-                )
-            }
+            GlassSegmentedControl(
+                options = listOf(
+                    ThemeMode.ATMOSPHERIC to "Atmosferico",
+                    ThemeMode.AMOLED_DARK to "Dark AMOLED"
+                ),
+                selected = settings.themeMode,
+                onSelect = onThemeChange
+            )
         }
 
         SurfaceCard(title = "Unità di misura") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.tempUnit == TempUnit.CELSIUS,
-                        onClick = { onTempUnitChange(TempUnit.CELSIUS) },
-                        label = { Text("Celsius (°C)") }
-                    )
-                    FilterChip(
-                        selected = settings.tempUnit == TempUnit.FAHRENHEIT,
-                        onClick = { onTempUnitChange(TempUnit.FAHRENHEIT) },
-                        label = { Text("Fahrenheit (°F)") }
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = settings.windUnit == WindUnit.KMH,
-                        onClick = { onWindUnitChange(WindUnit.KMH) },
-                        label = { Text("km/h") }
-                    )
-                    FilterChip(
-                        selected = settings.windUnit == WindUnit.KNOTS,
-                        onClick = { onWindUnitChange(WindUnit.KNOTS) },
-                        label = { Text("Nodi") }
-                    )
-                    FilterChip(
-                        selected = settings.windUnit == WindUnit.MS,
-                        onClick = { onWindUnitChange(WindUnit.MS) },
-                        label = { Text("m/s") }
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassSegmentedControl(
+                    options = listOf(
+                        TempUnit.CELSIUS to "Celsius (°C)",
+                        TempUnit.FAHRENHEIT to "Fahrenheit (°F)"
+                    ),
+                    selected = settings.tempUnit,
+                    onSelect = onTempUnitChange
+                )
+                GlassSegmentedControl(
+                    options = listOf(
+                        WindUnit.KMH to "km/h",
+                        WindUnit.KNOTS to "Nodi",
+                        WindUnit.MS to "m/s"
+                    ),
+                    selected = settings.windUnit,
+                    onSelect = onWindUnitChange
+                )
             }
         }
 
         SurfaceCard(title = "Notifiche in background") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -128,7 +109,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Allerte meteo ufficiali", color = palette.textPrimary, fontSize = 14.sp)
-                    Switch(checked = settings.notifyAlerts, onCheckedChange = onNotifyAlertsChange)
+                    GlassSwitch(checked = settings.notifyAlerts, onCheckedChange = onNotifyAlertsChange)
                 }
                 Row(
                     modifier = Modifier
@@ -138,17 +119,17 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Avviso pioggia imminente (2h)", color = palette.textPrimary, fontSize = 14.sp)
-                    Switch(checked = settings.notifyRain, onCheckedChange = onNotifyRainChange)
+                    GlassSwitch(checked = settings.notifyRain, onCheckedChange = onNotifyRainChange)
                 }
             }
         }
 
         SurfaceCard(title = "Fonti dati & Attribuzioni") {
             Text(
-                text = "• Previsioni multi-modello: Open-Meteo (ECMWF, ICON, AROME, GFS) & MET Norway\n" +
-                    "• Radar Italia: Dipartimento Protezione Civile (Radar-DPC v2, CC-BY-SA 4.0)\n" +
-                    "• Radar Globale: Weather data by RainViewer (rainviewer.com)\n" +
-                    "• Allerte ufficiali: MeteoAlarm Italia (CAP)",
+                text = "• Modelli meteo: Open-Meteo (ICON-2I, ICON-CH1, ICON-D2, AROME, ICON-EU, ECMWF, GFS) & MET Norway\n" +
+                    "• Allerte & sensori ER: Allerta Meteo Emilia-Romagna & ARPAE ER (live)\n" +
+                    "• Bollettini valanghe: Meteomont Carabinieri (08/09) & AINEVA / EUREGIO (CAAMLv6)\n" +
+                    "• Allerte nazionali: MeteoAlarm Italia (CAP)",
                 color = palette.textMuted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp

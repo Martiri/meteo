@@ -77,9 +77,7 @@ fun GpxElevationScrubberCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, elevationTier = GlassTier.STANDARD)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -101,21 +99,11 @@ fun GpxElevationScrubberCard(
                     color = palette.textMuted
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(palette.bgSurfaceHigh)
-                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(999.dp))
-                    .clickable(onClick = onOpenPins)
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = "Punti ($pinsCount)",
-                    color = palette.textMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+            GlassPillChip(
+                label = "Punti ($pinsCount)",
+                selected = false,
+                onClick = onOpenPins
+            )
         }
 
         CursorInspectorHud(evaluation = current)
@@ -142,23 +130,15 @@ fun GpxElevationScrubberCard(
                 ) {
                     criticalPoints.forEach { cp ->
                         val cColor = scrubberRiskColor(cp.level, palette.success, palette.warning, palette.danger)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(cColor.copy(alpha = 0.14f))
-                                .border(1.dp, cColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    cursorIdx = cp.index.coerceIn(0, evaluations.lastIndex)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "km ${String.format(Locale.US, "%.1f", cp.distanceKm)} · ${cp.shortLabel}",
-                                style = MeteoTypography.tabularCaption.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                color = palette.textPrimary
-                            )
-                        }
+                        GlassPillChip(
+                            label = "km ${String.format(Locale.US, "%.1f", cp.distanceKm)} · ${cp.shortLabel}",
+                            selected = safeIdx == cp.index,
+                            accentColor = cColor,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                cursorIdx = cp.index.coerceIn(0, evaluations.lastIndex)
+                            }
+                        )
                     }
                 }
             }
@@ -370,53 +350,21 @@ fun DepartureAndDaylightCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, elevationTier = GlassTier.STANDARD)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(text = "Partenza", color = palette.textMuted, fontSize = 12.sp)
-                listOf(6, 8, 10, 12).forEach { h ->
-                    val sel = h == departureHour
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (sel) palette.accent.copy(alpha = 0.20f) else palette.bgSurfaceLow)
-                            .border(1.dp, if (sel) palette.accent else palette.borderSubtle, RoundedCornerShape(999.dp))
-                            .clickable { onDepartureChange(h) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "${h.toString().padStart(2, '0')}",
-                            style = MeteoTypography.tabularCaption.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (sel) palette.textPrimary else palette.textMuted
-                        )
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(0.8 to "Vel", 1.0 to "Std", 1.25 to "Calmo").forEach { (pace, label) ->
-                    val sel = kotlin.math.abs(paceMultiplier - pace) < 0.05
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (sel) palette.accent.copy(alpha = 0.20f) else palette.bgSurfaceLow)
-                            .border(1.dp, if (sel) palette.accent else palette.borderSubtle, RoundedCornerShape(999.dp))
-                            .clickable { onPaceChange(pace) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(text = label, color = if (sel) palette.textPrimary else palette.textMuted, fontSize = 11.sp)
-                    }
-                }
-            }
-        }
+        Text(text = "Partenza e passo", color = palette.textMuted, fontSize = 11.sp)
+        GlassSegmentedControl(
+            options = listOf(6 to "06:00", 8 to "08:00", 10 to "10:00", 12 to "12:00"),
+            selected = departureHour,
+            onSelect = onDepartureChange
+        )
+        GlassSegmentedControl(
+            options = listOf(0.8 to "Veloce", 1.0 to "Standard", 1.25 to "Calmo"),
+            selected = listOf(0.8, 1.0, 1.25).minByOrNull { kotlin.math.abs(it - paceMultiplier) } ?: 1.0,
+            onSelect = onPaceChange
+        )
 
         val endLabel = GpxProfileEngine.formatMinutes(endMin)
         val sunLabel = sunsetMin?.let { GpxProfileEngine.formatMinutes(it) } ?: "N/D"

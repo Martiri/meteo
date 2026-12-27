@@ -43,7 +43,6 @@ import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,7 +90,11 @@ import it.franco.meteo.ui.components.ExcursionBandDetailSheet
 import it.franco.meteo.ui.components.ExcursionModeSwitch
 import it.franco.meteo.ui.components.ExpertRiskGrid
 import it.franco.meteo.ui.components.ExpertScaleInfoSheet
+import it.franco.meteo.ui.components.GlassIconButton
+import it.franco.meteo.ui.components.GlassPillChip
+import it.franco.meteo.ui.components.GlassTier
 import it.franco.meteo.ui.components.GpxElevationScrubberCard
+import it.franco.meteo.ui.components.solidGlassSurface
 import it.franco.meteo.ui.components.MeteomontStationCard
 import it.franco.meteo.ui.components.PresetsAndSavedRoutesBar
 import it.franco.meteo.ui.components.RegionalAlertsCard
@@ -221,16 +224,11 @@ fun ExcursionsScreen(
                     contentPadding = PaddingValues(horizontal = 2.dp)
                 ) {
                     items(ExcursionActivity.entries, key = { it.name }) { item ->
-                        FilterChip(
+                        GlassPillChip(
+                            label = item.label,
+                            icon = activityIcon(item),
                             selected = item == uiState.activity,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                actions.onSelectActivity(item)
-                            },
-                            label = { Text(item.label, fontSize = 12.sp) },
-                            leadingIcon = {
-                                Icon(imageVector = activityIcon(item), contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
+                            onClick = { actions.onSelectActivity(item) }
                         )
                     }
                 }
@@ -502,25 +500,23 @@ private fun ExcursionsHeader(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canSaveRoute) {
-                IconButton(
-                    onClick = onSaveRoute,
-                    modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.bgSurfaceHigh).border(1.dp, palette.borderSubtle, CircleShape)
-                ) {
-                    Icon(imageVector = Icons.Rounded.BookmarkAdd, contentDescription = "Salva percorso", tint = palette.accent, modifier = Modifier.size(19.dp))
-                }
+                GlassIconButton(
+                    icon = Icons.Rounded.BookmarkAdd,
+                    contentDescription = "Salva percorso",
+                    tint = palette.accent,
+                    onClick = onSaveRoute
+                )
             }
-            IconButton(
-                onClick = onImportGpxClick,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.bgSurfaceHigh).border(1.dp, palette.borderSubtle, CircleShape)
-            ) {
-                Icon(imageVector = Icons.Rounded.UploadFile, contentDescription = "Importa GPX", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
-            }
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.bgSurfaceHigh).border(1.dp, palette.borderSubtle, CircleShape)
-            ) {
-                Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Aggiorna", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
-            }
+            GlassIconButton(
+                icon = Icons.Rounded.UploadFile,
+                contentDescription = "Importa GPX",
+                onClick = onImportGpxClick
+            )
+            GlassIconButton(
+                icon = Icons.Rounded.Refresh,
+                contentDescription = "Aggiorna",
+                onClick = onRefresh
+            )
         }
     }
 }
@@ -535,9 +531,7 @@ private fun OverallVerdictCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(vColor.copy(alpha = 0.14f))
-            .border(1.dp, vColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, tintColor = vColor, elevationTier = GlassTier.TINTED)
             .clickable(onClick = onInfoClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -585,9 +579,7 @@ private fun AvalancheOfficialCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, tintColor = badgeColor, elevationTier = GlassTier.TINTED)
             .clickable(onClick = onInfoClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)

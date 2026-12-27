@@ -34,6 +34,7 @@ import it.franco.meteo.ui.screens.HomeScreen
 import it.franco.meteo.ui.screens.LocationsSheet
 import it.franco.meteo.ui.screens.SettingsScreen
 import it.franco.meteo.ui.screens.WindDashboardScreen
+import it.franco.meteo.ui.theme.AtmosphericGlassBackdrop
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTheme
 
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(palette.backgroundBrush)
                 ) {
+                    AtmosphericGlassBackdrop(modifier = Modifier.matchParentSize())
                     if (showSettings) {
                         SettingsScreen(
                             settings = settings,

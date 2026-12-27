@@ -94,7 +94,8 @@ jobs:
           - Escursioni dual mode: ricerca libera **Luogo / Cima** (4 fasce orarie con dettaglio orario) e **Percorso GPX** continuo con altimetria interattiva a cursore, punti critici meteo, zero termico/quota neve e pin utente opzionali.
           - 10 sport (+ Ferrata/Arrampicata, Bici/Gravel) e 5 nuovi indici esperti interattivi con scheda \`ⓘ\`: fango/guadi 72h, rigelo/verglas, finestra luce/tramonto, calore Thom/UV e spread multi-modello.
           - Fonti ufficiali IT: **Allerta Meteo ER** (A1–H2), **Meteomont Carabinieri** (08/09 + stazioni manuali neve) insieme a AINEVA/EUREGIO CAAMLv6.
-          - Confronto 7 giorni (**Oggi**, **Domani**, **★ Best**), 6 preset Bologna/Colli/Appennino e salvataggio percorsi Room v2."
+          - Confronto 7 giorni (**Oggi**, **Domani**, **★ Best**), 6 preset Bologna/Colli/Appennino e salvataggio percorsi Room v2.
+          - UI **Solid Glass Atmospheric** unificata: \`GlassSegmentedControl\`, \`GlassPillChip\`, \`GlassSwitch\`, \`GlassIconButton\` e orb atmosferici dinamici senza perdere nessuna funzionalità esistente."
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_VERSIONED" "$APK_LATEST" --clobber

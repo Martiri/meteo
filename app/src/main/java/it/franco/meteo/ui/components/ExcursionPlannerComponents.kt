@@ -66,44 +66,15 @@ fun ExcursionModeSwitch(
     onModeChange: (ExcursionMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalMeteoPalette.current
-    Row(
+    GlassSegmentedControl(
+        options = listOf(
+            ExcursionMode.PLACE to "Luogo / Cima",
+            ExcursionMode.GPX to "Percorso GPX"
+        ),
+        selected = mode,
+        onSelect = onModeChange,
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.bgSurfaceLow)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(16.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        listOf(ExcursionMode.PLACE to "Luogo / Cima", ExcursionMode.GPX to "Percorso GPX").forEach { (item, label) ->
-            val selected = item == mode
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 38.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .then(
-                        if (selected) {
-                            Modifier
-                                .background(palette.accent.copy(alpha = 0.20f))
-                                .border(1.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(13.dp))
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable { onModeChange(item) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = if (selected) palette.textPrimary else palette.textMuted,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                )
-            }
-        }
-    }
+    )
 }
 
 @Composable
@@ -121,9 +92,7 @@ fun SevenDayOutlookStrip(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, palette.borderSubtle, RoundedCornerShape(20.dp))
+            .solidGlassSurface(22.dp, palette, elevationTier = GlassTier.STANDARD)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -156,9 +125,12 @@ fun SevenDayOutlookStrip(
                 Column(
                     modifier = Modifier
                         .width(74.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (selected) palette.bgSurfaceHigh else palette.bgSurfaceLow)
-                        .border(1.dp, if (selected) palette.accent else palette.borderSubtle, RoundedCornerShape(14.dp))
+                        .solidGlassSurface(
+                            16.dp,
+                            palette,
+                            tintColor = if (selected) palette.accent else null,
+                            elevationTier = if (selected) GlassTier.TINTED else GlassTier.WELL
+                        )
                         .clickable { onSelectDate(day.dateIso) }
                         .padding(horizontal = 6.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -204,52 +176,25 @@ fun PresetsAndSavedRoutesBar(
     onDeleteSaved: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = LocalMeteoPalette.current
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 2.dp)
     ) {
         items(savedRoutes, key = { "saved_${it.id}" }) { saved ->
-            val sel = saved.name == activeName
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (sel) palette.accent.copy(alpha = 0.22f) else palette.bgSurfaceLow)
-                    .border(1.dp, if (sel) palette.accent else palette.borderSubtle, RoundedCornerShape(999.dp))
-                    .clickable { onSelectSaved(saved) }
-                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(text = saved.name, color = if (sel) palette.textPrimary else palette.textMuted, fontSize = 12.sp)
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Elimina percorso salvato",
-                    tint = palette.textMuted,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable { onDeleteSaved(saved.id) }
-                )
-            }
+            GlassPillChip(
+                label = saved.name,
+                selected = saved.name == activeName,
+                onClick = { onSelectSaved(saved) },
+                onClose = { onDeleteSaved(saved.id) }
+            )
         }
         items(presets, key = { "preset_${it.name}" }) { preset ->
-            val sel = preset.name == activeName
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (sel) palette.accent.copy(alpha = 0.22f) else palette.bgSurfaceLow)
-                    .border(1.dp, if (sel) palette.accent else palette.borderSubtle, RoundedCornerShape(999.dp))
-                    .clickable { onSelectPreset(preset) }
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    text = preset.name,
-                    color = if (sel) palette.textPrimary else palette.textMuted,
-                    fontSize = 12.sp,
-                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal
-                )
-            }
+            GlassPillChip(
+                label = preset.name,
+                selected = preset.name == activeName,
+                onClick = { onSelectPreset(preset) }
+            )
         }
     }
 }
@@ -266,9 +211,7 @@ fun RegionalAlertsCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.bgSurface)
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            .solidGlassSurface(20.dp, palette, tintColor = color, elevationTier = GlassTier.TINTED)
             .clickable(onClick = onInfoClick)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)

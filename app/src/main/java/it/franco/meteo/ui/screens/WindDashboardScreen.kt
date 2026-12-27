@@ -99,21 +99,11 @@ fun WindDashboardScreen(
                     fontSize = 13.sp
                 )
             }
-            IconButton(
-                onClick = { showWindInfo = true },
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(palette.bgSurfaceHigh)
-                    .border(1.dp, palette.borderSubtle, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = "Info scala Beaufort e vento",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            it.franco.meteo.ui.components.GlassIconButton(
+                icon = Icons.Rounded.Info,
+                contentDescription = "Info scala Beaufort e vento",
+                onClick = { showWindInfo = true }
+            )
         }
 
         if (bundle == null) {
