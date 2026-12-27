@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "favorite_locations")
@@ -30,6 +32,16 @@ data class WeatherCacheEntity(
     @PrimaryKey val locationKey: String,
     val bundleJson: String,
     val fetchedAtEpochMs: Long
+)
+
+@Entity(tableName = "saved_excursion_routes")
+data class SavedExcursionRouteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val region: String,
+    val activityName: String,
+    val routeJson: String,
+    val createdAtEpochMs: Long
 )
 
 @Dao
@@ -62,18 +74,52 @@ interface WeatherCacheDao {
     suspend fun upsert(entity: WeatherCacheEntity)
 }
 
+@Dao
+interface SavedRouteDao {
+    @Query("SELECT * FROM saved_excursion_routes ORDER BY createdAtEpochMs DESC")
+    fun observeAll(): Flow<List<SavedExcursionRouteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SavedExcursionRouteEntity): Long
+
+    @Query("DELETE FROM saved_excursion_routes WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
 @Database(
-    entities = [FavoriteLocationEntity::class, WeatherCacheEntity::class],
-    version = 1,
+    entities = [
+        FavoriteLocationEntity::class,
+        WeatherCacheEntity::class,
+        SavedExcursionRouteEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun locationDao(): LocationDao
     abstract fun weatherCacheDao(): WeatherCacheDao
+    abstract fun savedRouteDao(): SavedRouteDao
 
     companion object {
         @Volatile
         private var instance: AppDatabase? = null
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS saved_excursion_routes (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        region TEXT NOT NULL,
+                        activityName TEXT NOT NULL,
+                        routeJson TEXT NOT NULL,
+                        createdAtEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
@@ -81,7 +127,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "meteo_db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

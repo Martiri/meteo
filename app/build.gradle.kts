@@ -14,8 +14,8 @@ android {
         applicationId = "it.franco.meteo"
         minSdk = 28
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.1.3"
+        versionCode = 10
+        versionName = "2.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

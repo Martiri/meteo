@@ -1,6 +1,7 @@
 package it.franco.meteo.data.remote
 
 import it.franco.meteo.domain.excursion.AvalancheBulletin
+import it.franco.meteo.domain.excursion.NearestSnowStation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -10,7 +11,8 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 class AvalancheClient(
-    private val client: OkHttpClient = HttpClientProvider.client
+    private val client: OkHttpClient = HttpClientProvider.client,
+    private val meteomontClient: MeteomontClient = MeteomontClient(client)
 ) {
     private data class CachedRawFeed(val jsonStr: String, val fetchedAtMs: Long)
 
@@ -31,7 +33,8 @@ class AvalancheClient(
         regionHint: String? = null,
         peakElevationM: Int? = null
     ): AvalancheBulletin? = withContext(Dispatchers.IO) {
-        val target = resolveFeedTarget(lat, lon, regionHint) ?: return@withContext null
+        val target = resolveFeedTarget(lat, lon, regionHint)
+            ?: return@withContext meteomontClient.fetchBulletin(lat, lon, regionHint, peakElevationM)
         val now = System.currentTimeMillis()
         val rawJson = rawCache[target.url]?.takeIf { now - it.fetchedAtMs < cacheTtlMs }?.jsonStr
             ?: fetchRawJson(target.url)?.also { rawCache[target.url] = CachedRawFeed(it, now) }
@@ -46,6 +49,12 @@ class AvalancheClient(
             peakElevationM = peakElevationM
         )
     }
+
+    suspend fun fetchNearestStation(
+        lat: Double,
+        lon: Double,
+        regionHint: String? = null
+    ): NearestSnowStation? = meteomontClient.fetchNearestStation(lat, lon, regionHint)
 
     private fun fetchRawJson(url: String): String? = try {
         val request = Request.Builder()

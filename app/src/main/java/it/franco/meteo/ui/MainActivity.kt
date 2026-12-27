@@ -28,6 +28,7 @@ import it.franco.meteo.ui.components.MeteoTab
 import it.franco.meteo.ui.components.UpdateAvailableSheet
 import it.franco.meteo.ui.screens.AirQualityScreen
 import it.franco.meteo.ui.screens.ExcursionActions
+import it.franco.meteo.ui.screens.ExcursionUiState
 import it.franco.meteo.ui.screens.ExcursionsScreen
 import it.franco.meteo.ui.screens.HomeScreen
 import it.franco.meteo.ui.screens.LocationsSheet
@@ -50,12 +51,17 @@ class MainActivity : ComponentActivity() {
             val savedLocations by vm.savedLocations.collectAsState()
             val searchResults by vm.searchResults.collectAsState()
             val activeLocation by vm.activeLocation.collectAsState()
-            val excursionTarget by vm.excursionTarget.collectAsState()
-            val excursionActivity by vm.excursionActivity.collectAsState()
-            val excursionReport by vm.excursionReport.collectAsState()
-            val excursionLoading by vm.excursionLoading.collectAsState()
-            val excursionError by vm.excursionError.collectAsState()
-            val excursionSearchResults by vm.excursionSearchResults.collectAsState()
+            val excursionMode by vm.excursion.mode.collectAsState()
+            val excursionTarget by vm.excursion.target.collectAsState()
+            val excursionActivity by vm.excursion.activity.collectAsState()
+            val excursionReport by vm.excursion.report.collectAsState()
+            val excursionLoading by vm.excursion.isLoading.collectAsState()
+            val excursionError by vm.excursion.errorMessage.collectAsState()
+            val excursionSearchResults by vm.excursion.searchResults.collectAsState()
+            val savedExcursionRoutes by vm.excursion.savedRoutes.collectAsState()
+            val selectedExcursionDate by vm.excursion.selectedDate.collectAsState()
+            val departureHour by vm.excursion.departureHour.collectAsState()
+            val paceMultiplier by vm.excursion.paceMultiplier.collectAsState()
             val availableUpdate by vm.availableUpdate.collectAsState()
 
             var selectedTab by remember { mutableStateOf(MeteoTab.METEO) }
@@ -120,19 +126,36 @@ class MainActivity : ComponentActivity() {
                                 settings = settings
                             )
                             MeteoTab.ESCURSIONI -> ExcursionsScreen(
-                                target = excursionTarget,
-                                activity = excursionActivity,
-                                report = excursionReport,
-                                isLoading = excursionLoading,
-                                errorMessage = excursionError,
-                                searchResults = excursionSearchResults,
+                                uiState = ExcursionUiState(
+                                    mode = excursionMode,
+                                    target = excursionTarget,
+                                    activity = excursionActivity,
+                                    report = excursionReport,
+                                    isLoading = excursionLoading,
+                                    errorMessage = excursionError,
+                                    searchResults = excursionSearchResults,
+                                    savedRoutes = savedExcursionRoutes,
+                                    selectedDateIso = selectedExcursionDate,
+                                    departureHour = departureHour,
+                                    paceMultiplier = paceMultiplier
+                                ),
                                 actions = ExcursionActions(
-                                    onSelectActivity = vm::selectExcursionActivity,
-                                    onUpdateElevation = vm::updateExcursionElevation,
-                                    onSearchPlaces = vm::searchExcursionPlaces,
-                                    onSelectPlace = vm::selectExcursionPlace,
-                                    onImportGpx = vm::importExcursionGpx,
-                                    onRefresh = vm::refreshExcursionReport
+                                    onModeChange = vm.excursion::setMode,
+                                    onSelectActivity = vm.excursion::selectActivity,
+                                    onUpdateElevation = vm.excursion::updateElevation,
+                                    onSearchPlaces = vm.excursion::searchPlaces,
+                                    onSelectPlace = vm.excursion::selectPlace,
+                                    onSelectPreset = vm.excursion::selectPreset,
+                                    onSelectSavedRoute = vm.excursion::selectSavedRoute,
+                                    onSaveCurrentRoute = vm.excursion::saveCurrentRoute,
+                                    onDeleteSavedRoute = vm.excursion::deleteSavedRoute,
+                                    onAddPin = vm.excursion::addPin,
+                                    onDeletePin = vm.excursion::deletePin,
+                                    onSelectDate = vm.excursion::selectDate,
+                                    onDepartureChange = vm.excursion::setDepartureHour,
+                                    onPaceChange = vm.excursion::setPaceMultiplier,
+                                    onImportGpx = vm.excursion::importGpx,
+                                    onRefresh = { vm.excursion.refreshReport(forceNetwork = true) }
                                 )
                             )
                             MeteoTab.ARIA -> AirQualityScreen(

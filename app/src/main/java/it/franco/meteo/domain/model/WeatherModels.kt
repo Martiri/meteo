@@ -36,7 +36,9 @@ data class CurrentWeather(
     val pressureTrend: PressureTrend = PressureTrend.STEADY,
     val uvIndex: Double,
     val cloudCoverPercent: Int,
-    val updatedAtEpochMs: Long
+    val updatedAtEpochMs: Long,
+    val activeModelCount: Int = 0,
+    val tempSpreadC: Double? = null
 )
 
 enum class PressureTrend {
@@ -63,7 +65,11 @@ data class HourlyForecast(
     val windDirection80mDeg: Int? = null,
     val humidityPercent: Int,
     val pressureHpa: Double,
-    val uvIndex: Double
+    val uvIndex: Double,
+    val dewPointC: Double? = null,
+    val cloudCoverPercent: Int = 0,
+    val activeModelCount: Int = 0,
+    val tempSpreadC: Double? = null
 )
 
 @Immutable
@@ -128,6 +134,18 @@ data class WeatherAlert(
 )
 
 @Immutable
+data class ObservedStationReading(
+    val stationName: String,
+    val source: String,
+    val distanceKm: Double,
+    val temperatureC: Double? = null,
+    val humidityPercent: Int? = null,
+    val windSpeedKmh: Double? = null,
+    val rain1hMm: Double? = null,
+    val observedAtEpochMs: Long = 0L
+)
+
+@Immutable
 data class WeatherBundle(
     val location: SavedLocation,
     val current: CurrentWeather,
@@ -136,7 +154,8 @@ data class WeatherBundle(
     val airQuality: AirQualityData?,
     val alerts: List<WeatherAlert>,
     val fetchedAtEpochMs: Long,
-    val isFromCache: Boolean = false
+    val isFromCache: Boolean = false,
+    val observedStation: ObservedStationReading? = null
 )
 
 enum class ThemeMode {

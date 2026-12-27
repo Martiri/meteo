@@ -328,4 +328,81 @@ class ExcursionRiskEngineTest {
         assertNotNull(band)
         assertEquals(2, band!!.weatherCode)
     }
+
+    @Test
+    fun ferrataSummerThunderstormAndPostFloodMudOnGravelTriggerHighRisks() {
+        val target = ExcursionTarget("FerrataTest", "Emilia-Romagna", 44.45, 11.35, 120, 380)
+        val pastHours = (1..3).flatMap { d ->
+            listOf(
+                sampleHour().copy(timeIso = "2026-07-0${d}T12:00", epochMs = d * 86_400_000L, precipMm = 14.0, tempC = 24.0, humidityPercent = 80)
+            )
+        }
+        val todayHour = sampleHour(gustKmh = 52.0, cape = 1100.0).copy(
+            timeIso = "2026-07-04T14:00",
+            epochMs = 4 * 86_400_000L,
+            tempC = 29.0,
+            apparentTempC = 32.0,
+            humidityPercent = 72
+        )
+        val erAlert = it.franco.meteo.domain.excursion.EmiliaRomagnaAlertSummary(
+            zoneCode = "C2",
+            zoneLabel = "Bologna / Colli",
+            title = "Allerta Arancione Idrogeologica",
+            hazards = mapOf("idrogeologica" to "orange", "ghiaccio_pioggia_gela" to "green")
+        )
+        val ctx = it.franco.meteo.domain.excursion.ExcursionAnalysisContext(
+            selectedDateIso = "2026-07-04",
+            departureHour = 14,
+            estimatedDurationMin = 240,
+            dailyMetaByDate = mapOf("2026-07-04" to it.franco.meteo.domain.excursion.MountainDailyMeta("2026-07-04", "05:30", "17:00", 8.5)),
+            regionalAlert = erAlert
+        )
+        val ferrataReport = ExcursionRiskEngine.buildReport(target, ExcursionActivity.VIA_FERRATA_CLIMBING, pastHours + todayHour, null, 4 * 86_400_000L, ctx)
+        assertTrue(ferrataReport.risks.any { it.id == "storm" && it.level == RiskLevel.EXTREME })
+        assertTrue(ferrataReport.risks.any { it.id == "daylight" && it.level == RiskLevel.HIGH })
+        assertTrue(ferrataReport.risks.any { it.id == "mud_72h" && it.level.priority >= RiskLevel.HIGH.priority })
+        assertTrue(ferrataReport.risks.any { it.id == "heat_thom_uv" && it.level == RiskLevel.HIGH })
+        assertTrue(ferrataReport.risks.any { it.id == "er_alerts" && it.level == RiskLevel.HIGH })
+
+        val gravelReport = ExcursionRiskEngine.buildReport(target, ExcursionActivity.ROAD_GRAVEL_CYCLING, pastHours + todayHour, null, 4 * 86_400_000L, ctx)
+        assertTrue(gravelReport.risks.any { it.id == "mud_72h" && it.level == RiskLevel.EXTREME })
+        assertTrue(gravelReport.risks.any { it.id == "wind" && it.level.priority >= RiskLevel.HIGH.priority })
+    }
+
+    @Test
+    fun sevenDayOutlookLabelsOggiDomaniAndPicksBestDay() {
+        val target = ExcursionTarget("Corno", "ER", 44.12, 10.82, 1420, 1945)
+        val hours = (0L..6L).map { offset ->
+            val date = java.time.LocalDate.of(2026, 12, 27).plusDays(offset)
+            sampleHour(gustKmh = if (offset == 2L) 12.0 else 58.0, snowfallCm = if (offset == 2L) 0.0 else 4.0).copy(
+                timeIso = "${date}T12:00",
+                epochMs = (offset + 1) * 86_400_000L
+            )
+        }
+        val report = ExcursionRiskEngine.buildReport(target, ExcursionActivity.TREKKING, hours, null, 86_400_000L)
+        assertEquals(7, report.dayOutlooks.size)
+        assertEquals("Oggi", report.dayOutlooks[0].shortLabel)
+        assertEquals("Domani", report.dayOutlooks[1].shortLabel)
+        assertTrue(report.dayOutlooks[2].isBestDay)
+    }
+
+    @Test
+    fun refreezeAlertEscalatesIceRisk() {
+        val target = ExcursionTarget("Cimone", "ER", 44.19, 10.70, 1500, 2165)
+        val erAlert = it.franco.meteo.domain.excursion.EmiliaRomagnaAlertSummary(
+            zoneCode = "E1",
+            zoneLabel = "Appennino Modenese",
+            title = "Allerta Arancione Pioggia che gela",
+            hazards = mapOf("ghiaccio_pioggia_gela" to "orange")
+        )
+        val report = ExcursionRiskEngine.buildReport(
+            target,
+            ExcursionActivity.ALPINISM,
+            listOf(sampleHour().copy(timeIso = "2026-12-27T04:00", tempC = -1.5, humidityPercent = 92)),
+            null,
+            1_000_000L,
+            it.franco.meteo.domain.excursion.ExcursionAnalysisContext(regionalAlert = erAlert)
+        )
+        assertTrue(report.risks.any { it.id == "refreeze_ice" && it.level == RiskLevel.HIGH })
+    }
 }

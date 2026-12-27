@@ -23,9 +23,12 @@ class OpenMeteoClient(
     private val client: OkHttpClient = HttpClientProvider.client
 ) {
     private val models = listOf(
-        "ecmwf_ifs025",
-        "icon_eu",
+        "italia_meteo_arpae_icon_2i",
+        "meteoswiss_icon_ch1",
+        "icon_d2",
         "meteofrance_arome_france_hd",
+        "icon_eu",
+        "ecmwf_ifs025",
         "gfs_seamless"
     )
 

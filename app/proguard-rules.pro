@@ -10,6 +10,13 @@
     public static ** valueOf(java.lang.String);
 }
 
+# Modelli escursioni/GPX serializzati con Gson in Room v2 (saved_excursion_routes)
+-keep class it.franco.meteo.domain.excursion.** { *; }
+-keepclassmembers enum it.franco.meteo.domain.excursion.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
 # Keep difensivi per componenti istanziati via reflection (ViewModel, WorkManager, Jetpack Glance)
 -keepclassmembers class it.franco.meteo.ui.MainViewModel {
     public <init>(android.app.Application);

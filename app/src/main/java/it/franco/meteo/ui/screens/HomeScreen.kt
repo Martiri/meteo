@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -60,7 +59,12 @@ import it.franco.meteo.domain.model.WeatherAlert
 import it.franco.meteo.domain.model.WeatherBundle
 import it.franco.meteo.domain.model.WindUnit
 import it.franco.meteo.domain.model.WmoCodeMapper
+import it.franco.meteo.ui.components.DailyTempRangeBar
 import it.franco.meteo.ui.components.DayDetailSheet
+import it.franco.meteo.ui.components.HomeConsensusBadge
+import it.franco.meteo.ui.components.HourlyTemperatureSparkline
+import it.franco.meteo.ui.components.ObservedStationChip
+import it.franco.meteo.ui.components.UvScaleBar
 import it.franco.meteo.ui.components.WeatherSkeletonLoader
 import it.franco.meteo.ui.components.WeatherVectorIcon
 import it.franco.meteo.ui.components.WindCompass
@@ -143,56 +147,13 @@ fun HomeScreen(
 
             // Hero Weather
             item(key = "hero") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = formatTemp(bundle.current.temperatureC, settings.tempUnit),
-                            style = MeteoTypography.heroTemp,
-                            color = palette.textPrimary
-                        )
-                        WeatherVectorIcon(
-                            weatherCode = bundle.current.weatherCode,
-                            isDay = bundle.current.isDay,
-                            size = 64.dp
-                        )
-                    }
-                    Text(
-                        text = WmoCodeMapper.formatHeroSubtitle(
-                            weatherCode = bundle.current.weatherCode,
-                            precipProb = bundle.current.precipitationProbability,
-                            precipMm = bundle.current.precipitationMm,
-                            snowfallCm = bundle.current.snowfallCm,
-                            temperatureC = bundle.current.temperatureC
-                        ),
-                        color = palette.textPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    val minMaxText = if (today != null) {
-                        "Max ${formatTemp(today.tempMaxC, settings.tempUnit)} · Min ${formatTemp(today.tempMinC, settings.tempUnit)} · "
-                    } else {
-                        ""
-                    }
-                    Text(
-                        text = "${minMaxText}Percepita ${formatTemp(bundle.current.apparentTemperatureC, settings.tempUnit)}",
-                        style = MeteoTypography.tabularBody,
-                        color = palette.textMuted
-                    )
-                }
+                HomeHeroSection(bundle = bundle, today = today, settings = settings)
             }
 
-            // 36h Hourly Strip (interactive)
+            // 36h Hourly Strip (interactive + sparkline)
             item(key = "hourly") {
                 SurfaceCard(title = "Previsione oraria · tocca un orario per i dettagli") {
+                    HourlyTemperatureSparkline(hours = upcomingHours)
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp)
@@ -222,9 +183,11 @@ fun HomeScreen(
                 }
             }
 
-            // Minimalist Daily Forecast (clickable)
+            // Minimalist Daily Forecast (clickable with range bar)
             item(key = "daily") {
-                SurfaceCard(title = "Prossimi giorni · tocca per le ore") {
+                val weekMin = bundle.daily.minOfOrNull { it.tempMinC } ?: 0.0
+                val weekMax = bundle.daily.maxOfOrNull { it.tempMaxC } ?: 15.0
+                SurfaceCard(title = "Prossimi giorni · range termico") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         bundle.daily.forEachIndexed { index, day ->
                             if (index > 0) {
@@ -236,6 +199,8 @@ fun HomeScreen(
                             DailyRow(
                                 day = day,
                                 tempUnit = settings.tempUnit,
+                                weekMinC = weekMin,
+                                weekMaxC = weekMax,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     selectedDay = day
@@ -246,104 +211,8 @@ fun HomeScreen(
                 }
             }
 
-            // Detail Grid (Wind, UV, Humidity, Pressure)
-            item(key = "details_1") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SurfaceCard(
-                        title = "Vento",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = formatWind(bundle.current.windSpeedKmh, settings.windUnit),
-                                    style = MeteoTypography.cardValue,
-                                    color = palette.textPrimary
-                                )
-                                Text(
-                                    text = "${windDirectionLabel(bundle.current.windDirectionDeg)} · " +
-                                        "Raffiche ${formatWind(bundle.current.windGustsKmh, settings.windUnit)}",
-                                    style = MeteoTypography.tabularCaption,
-                                    color = palette.textMuted
-                                )
-                            }
-                            WindCompass(directionDeg = bundle.current.windDirectionDeg, size = 44.dp)
-                        }
-                    }
-
-                    SurfaceCard(
-                        title = "Indice UV",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column {
-                            Text(
-                                text = String.format(Locale.US, "%.1f", bundle.current.uvIndex),
-                                style = MeteoTypography.cardValue,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = uvLabel(bundle.current.uvIndex),
-                                style = MeteoTypography.tabularCaption,
-                                color = palette.textMuted
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "details_2") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SurfaceCard(
-                        title = "Umidità",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Column {
-                            Text(
-                                text = "${bundle.current.humidityPercent}%",
-                                style = MeteoTypography.cardValue,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = "Rugiada ${formatTemp(bundle.current.dewPointC, settings.tempUnit)}",
-                                style = MeteoTypography.tabularCaption,
-                                color = palette.textMuted
-                            )
-                        }
-                    }
-
-                    SurfaceCard(
-                        title = "Pressione",
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        val trendText = when (bundle.current.pressureTrend) {
-                            PressureTrend.RISING -> "In aumento"
-                            PressureTrend.FALLING -> "In calo"
-                            PressureTrend.STEADY -> "Stabile"
-                        }
-                        Column {
-                            Text(
-                                text = "${bundle.current.pressureHpa.roundToInt()} hPa",
-                                style = MeteoTypography.cardValue,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = trendText,
-                                style = MeteoTypography.tabularCaption,
-                                color = palette.textMuted
-                            )
-                        }
-                    }
-                }
+            item(key = "details_grid") {
+                HomeDetailsGrid(bundle = bundle, settings = settings)
             }
         }
 
@@ -354,6 +223,178 @@ fun HomeScreen(
                 settings = settings,
                 onDismiss = { selectedDay = null }
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeHeroSection(
+    bundle: WeatherBundle,
+    today: DailyForecast?,
+    settings: AppSettings
+) {
+    val palette = LocalMeteoPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatTemp(bundle.current.temperatureC, settings.tempUnit),
+                style = MeteoTypography.heroTemp,
+                color = palette.textPrimary
+            )
+            WeatherVectorIcon(
+                weatherCode = bundle.current.weatherCode,
+                isDay = bundle.current.isDay,
+                size = 64.dp
+            )
+        }
+        Text(
+            text = WmoCodeMapper.formatHeroSubtitle(
+                weatherCode = bundle.current.weatherCode,
+                precipProb = bundle.current.precipitationProbability,
+                precipMm = bundle.current.precipitationMm,
+                snowfallCm = bundle.current.snowfallCm,
+                temperatureC = bundle.current.temperatureC
+            ),
+            color = palette.textPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium
+        )
+        val minMaxText = if (today != null) {
+            "Max ${formatTemp(today.tempMaxC, settings.tempUnit)} · Min ${formatTemp(today.tempMinC, settings.tempUnit)} · "
+        } else {
+            ""
+        }
+        Text(
+            text = "${minMaxText}Percepita ${formatTemp(bundle.current.apparentTemperatureC, settings.tempUnit)}",
+            style = MeteoTypography.tabularBody,
+            color = palette.textMuted
+        )
+        HomeConsensusBadge(
+            activeModelCount = bundle.current.activeModelCount,
+            tempSpreadC = bundle.current.tempSpreadC,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        bundle.observedStation?.let { station ->
+            ObservedStationChip(
+                station = station,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeDetailsGrid(
+    bundle: WeatherBundle,
+    settings: AppSettings
+) {
+    val palette = LocalMeteoPalette.current
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SurfaceCard(
+                title = "Vento (10m / 80m)",
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = formatWind(bundle.current.windSpeedKmh, settings.windUnit),
+                            style = MeteoTypography.cardValue,
+                            color = palette.textPrimary
+                        )
+                        val w80Text = bundle.current.windSpeed80mKmh
+                            ?.let { " · 80m: ${formatWind(it, settings.windUnit)}" }.orEmpty()
+                        Text(
+                            text = "${windDirectionLabel(bundle.current.windDirectionDeg)} · " +
+                                "Raff. ${formatWind(bundle.current.windGustsKmh, settings.windUnit)}$w80Text",
+                            style = MeteoTypography.tabularCaption,
+                            color = palette.textMuted
+                        )
+                    }
+                    WindCompass(directionDeg = bundle.current.windDirectionDeg, size = 44.dp)
+                }
+            }
+
+            SurfaceCard(
+                title = "Indice UV",
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f", bundle.current.uvIndex),
+                        style = MeteoTypography.cardValue,
+                        color = palette.textPrimary
+                    )
+                    UvScaleBar(uvIndex = bundle.current.uvIndex)
+                    Text(
+                        text = uvLabel(bundle.current.uvIndex),
+                        style = MeteoTypography.tabularCaption,
+                        color = palette.textMuted
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SurfaceCard(
+                title = "Umidità · Nubi",
+                modifier = Modifier.weight(1f)
+            ) {
+                Column {
+                    Text(
+                        text = "${bundle.current.humidityPercent}% · ${bundle.current.cloudCoverPercent}%",
+                        style = MeteoTypography.cardValue.copy(fontSize = 20.sp),
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = "Rugiada ${formatTemp(bundle.current.dewPointC, settings.tempUnit)}",
+                        style = MeteoTypography.tabularCaption,
+                        color = palette.textMuted
+                    )
+                }
+            }
+
+            SurfaceCard(
+                title = "Pressione",
+                modifier = Modifier.weight(1f)
+            ) {
+                val trendText = when (bundle.current.pressureTrend) {
+                    PressureTrend.RISING -> "↗ In aumento"
+                    PressureTrend.FALLING -> "↘ In calo"
+                    PressureTrend.STEADY -> "→ Stabile"
+                }
+                Column {
+                    Text(
+                        text = "${bundle.current.pressureHpa.roundToInt()} hPa",
+                        style = MeteoTypography.cardValue,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = trendText,
+                        style = MeteoTypography.tabularCaption,
+                        color = palette.textMuted
+                    )
+                }
+            }
         }
     }
 }
@@ -647,6 +688,8 @@ private fun DetailStat(label: String, value: String) {
 private fun DailyRow(
     day: DailyForecast,
     tempUnit: TempUnit,
+    weekMinC: Double,
+    weekMaxC: Double,
     onClick: () -> Unit = {}
 ) {
     val palette = LocalMeteoPalette.current
@@ -659,37 +702,44 @@ private fun DailyRow(
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
             text = formatDayName(day.dateIso),
             color = palette.textPrimary,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.width(62.dp)
         )
         if (day.precipitationProbabilityMax >= 15) {
             Text(
                 text = "${day.precipitationProbabilityMax}%",
                 style = MeteoTypography.tabularCaption.copy(fontSize = 12.sp),
                 color = if (day.precipitationProbabilityMax > 35) palette.accent else palette.textMuted,
-                modifier = Modifier.width(38.dp)
+                modifier = Modifier.width(34.dp)
             )
         } else {
-            Spacer(modifier = Modifier.width(38.dp))
+            Spacer(modifier = Modifier.width(34.dp))
         }
         WeatherVectorIcon(weatherCode = day.weatherCode, isDay = true, size = 20.dp)
         Text(
             text = formatTemp(day.tempMinC, tempUnit),
-            style = MeteoTypography.tabularCaption.copy(fontSize = 14.sp),
+            style = MeteoTypography.tabularCaption.copy(fontSize = 13.sp),
             color = palette.textMuted,
-            modifier = Modifier.width(32.dp)
+            modifier = Modifier.width(28.dp)
+        )
+        DailyTempRangeBar(
+            dayMinC = day.tempMinC,
+            dayMaxC = day.tempMaxC,
+            weekMinC = weekMinC,
+            weekMaxC = weekMaxC,
+            modifier = Modifier.weight(1f)
         )
         Text(
             text = formatTemp(day.tempMaxC, tempUnit),
-            style = MeteoTypography.tabularBody.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            style = MeteoTypography.tabularBody.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
             color = palette.textPrimary,
-            modifier = Modifier.width(32.dp)
+            modifier = Modifier.width(28.dp)
         )
         Icon(
             imageVector = Icons.Rounded.ChevronRight,

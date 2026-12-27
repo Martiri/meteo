@@ -16,72 +16,90 @@ object ExcursionRiskEngine {
         activity: ExcursionActivity,
         hourly: List<MountainHourlyConsensus>,
         officialBulletin: AvalancheBulletin?,
-        nowEpochMs: Long = System.currentTimeMillis()
+        nowEpochMs: Long = System.currentTimeMillis(),
+        context: ExcursionAnalysisContext = ExcursionAnalysisContext()
     ): ExcursionReport {
-        val window = hourly.filter { it.epochMs >= nowEpochMs - 3_600_000L }.take(24)
+        val rollingWindow = hourly.filter { it.epochMs >= nowEpochMs - 3_600_000L }.take(24)
             .ifEmpty { hourly.take(24) }
-
-        val maxGust = window.maxOfOrNull { it.windGusts10mKmh } ?: 0.0
-        val maxWind80 = window.mapNotNull { it.windSpeed80mKmh }.maxOrNull() ?: 0.0
-        val effectiveWind = max(maxGust, maxWind80)
-        val totalSnow24h = window.sumOf { it.snowfallCm }
-        val maxSnowDepthM = window.mapNotNull { it.snowDepthM }.maxOrNull() ?: 0.0
-        val maxSnowRate = window.maxOfOrNull { it.snowfallCm } ?: 0.0
-        val maxPrecipRate = window.maxOfOrNull { it.precipMm } ?: 0.0
-        val maxCape = window.mapNotNull { it.capeJkg }.maxOrNull() ?: 0.0
-        val minVisM = window.mapNotNull { it.visibilityM }.minOrNull()
-        val minApparent = window.minOfOrNull { it.apparentTempC } ?: 0.0
-        val maxApparent = window.maxOfOrNull { it.apparentTempC } ?: 0.0
-
-        val freezingMin = window.mapNotNull { it.freezingLevelMinM ?: it.freezingLevelM }.minOrNull()?.roundToInt()
-        val freezingMax = window.mapNotNull { it.freezingLevelMaxM ?: it.freezingLevelM }.maxOrNull()?.roundToInt()
-        val freezingRange = if (freezingMin != null && freezingMax != null) freezingMin..freezingMax else null
-
-        val snowlineMin = window.mapNotNull { it.snowlineM }.minOrNull()
-        val snowlineMax = window.mapNotNull { it.snowlineM }.maxOrNull()
-        val snowlineRange = if (snowlineMin != null && snowlineMax != null) snowlineMin..snowlineMax else null
-
-        val avalanche = resolveAvalanche(officialBulletin, totalSnow24h, maxSnowDepthM, maxGust)
-
-        val risks = buildList {
-            if (isWinterRelevant(activity) || maxSnowDepthM >= 0.1 || totalSnow24h >= 1.0) {
-                add(buildAvalancheRisk(avalanche))
-            }
-            add(buildSnowlineRisk(target.peakElevationM, snowlineRange, freezingRange, totalSnow24h))
-            add(buildBlizzardRisk(maxSnowRate, totalSnow24h, maxGust, minVisM))
-            add(buildWindRisk(activity, maxGust, maxWind80, effectiveWind))
-            add(buildStormRisk(activity, maxPrecipRate, maxCape))
-            add(buildThermalRisk(activity, minApparent, maxApparent))
-            if (minVisM != null) {
-                add(buildVisibilityRisk(activity, minVisM))
-            }
-        }.sortedByDescending { it.level.priority }
-
-        val overall = risks.maxOfOrNull { it.level } ?: RiskLevel.LOW
-        val models = window.flatMap { it.modelsUsed }.distinct().sorted()
-        val summary = when (overall) {
-            RiskLevel.EXTREME -> "Condizioni critiche per ${activity.label}. Sconsigliata l'uscita in quota."
-            RiskLevel.HIGH -> "Rischi elevati previsti per ${activity.label}. Valutare rinvio o percorso alternativo."
-            RiskLevel.MODERATE -> "Condizioni gestibili con cautela per ${activity.label}. Verificare i dettagli sotto."
-            RiskLevel.LOW -> "Condizioni favorevoli per ${activity.label} nelle prossime 24 ore."
+        val anchorDate = resolveAnchorDate(rollingWindow) ?: resolveAnchorDate(hourly)
+        val selectedDateIso = context.selectedDateIso ?: anchorDate?.toString()
+        val window = if (context.selectedDateIso != null) {
+            hourly.filter { it.timeIso.startsWith(context.selectedDateIso) }.ifEmpty { rollingWindow }
+        } else {
+            rollingWindow
         }
 
-        val (todayForecast, tomorrowForecast) = resolveMacroDays(target, activity, hourly, window)
+        val m = extractWindowMetrics(window)
+        val avalanche = resolveAvalanche(officialBulletin, m.totalSnow24h, m.maxSnowDepthM, m.maxGust)
+        val (past24hMm, past72hMm) = anchorDate?.let {
+            ExcursionConsensusEngine.computePastRainMm(hourly, it.toString())
+        } ?: (0.0 to 0.0)
+        val spread = ExcursionConsensusEngine.computeModelSpread(window)
+        val dailyMeta = selectedDateIso?.let { context.dailyMetaByDate[it] }
+
+        val risks = buildList {
+            if (isWinterRelevant(activity) || m.maxSnowDepthM >= 0.1 || m.totalSnow24h >= 1.0) {
+                add(buildAvalancheRisk(avalanche))
+            }
+            context.regionalAlert?.let { add(ExcursionExtendedRiskCalculators.buildRegionalAlertRisk(it)) }
+            add(ExcursionExtendedRiskCalculators.buildMudAndGroundRisk(activity, past24hMm, past72hMm, m.dayPrecipMm, context.regionalAlert))
+            add(ExcursionExtendedRiskCalculators.buildRefreezeIceRisk(activity, window, past24hMm, context.regionalAlert))
+            add(buildSnowlineRisk(target.peakElevationM, m.snowlineRange, m.freezingRange, m.totalSnow24h))
+            add(buildBlizzardRisk(m.maxSnowRate, m.totalSnow24h, m.maxGust, m.minVisM))
+            add(buildWindRisk(activity, m.maxGust, m.maxWind80, m.effectiveWind))
+            add(buildStormRisk(activity, m.maxPrecipRate, m.maxCape))
+            add(buildThermalRisk(activity, m.minApparent, m.maxApparent))
+            add(ExcursionExtendedRiskCalculators.buildHeatThomUvRisk(activity, window, dailyMeta?.uvIndexMax))
+            ExcursionExtendedRiskCalculators.buildDaylightRisk(
+                departureHour = context.departureHour,
+                estimatedDurationMin = context.estimatedDurationMin,
+                sunsetIso = dailyMeta?.sunsetIso
+            )?.let { add(it) }
+            m.minVisM?.let { add(buildVisibilityRisk(activity, it)) }
+            add(ExcursionExtendedRiskCalculators.buildSpreadRisk(spread))
+        }.sortedByDescending { it.level.priority }
+
+        val overall = risks.filter { it.id != "model_spread" }.maxOfOrNull { it.level } ?: RiskLevel.LOW
+        val models = window.flatMap { it.modelsUsed }.distinct().sorted()
+        val isOtherDay = context.selectedDateIso != null && anchorDate != null && context.selectedDateIso != anchorDate.toString()
+        val (todayForecast, tomorrowForecast) = resolveMacroDays(target, activity, hourly, rollingWindow)
+        val selectedDayForecast = selectedDateIso?.let { iso ->
+            runCatching { LocalDate.parse(iso) }.getOrNull()?.let { buildDayMacroForecast(target, activity, hourly, it) }
+        } ?: todayForecast
+        val dayOutlooks = anchorDate?.let {
+            ExcursionExtendedRiskCalculators.buildSevenDayOutlooks(target, activity, hourly, it, ::buildDayMacroForecast)
+        }.orEmpty()
 
         return ExcursionReport(
             target = target,
             activity = activity,
             overallLevel = overall,
-            overallSummary = summary,
+            overallSummary = formatOverallSummary(overall, activity, isOtherDay),
             risks = risks,
             avalanche = avalanche,
             hourly = hourly,
-            snowlineRangeM = snowlineRange,
-            freezingLevelRangeM = freezingRange,
+            snowlineRangeM = m.snowlineRange,
+            freezingLevelRangeM = m.freezingRange,
             modelsContributing = models,
             fetchedAtEpochMs = nowEpochMs,
             tomorrow = tomorrowForecast,
-            today = todayForecast
+            today = todayForecast,
+            selectedDateIso = selectedDateIso,
+            departureHour = context.departureHour,
+            paceMultiplier = context.paceMultiplier,
+            dayOutlooks = dayOutlooks,
+            selectedDayForecast = selectedDayForecast,
+            gpxEvaluations = context.gpxEvaluations,
+            gpxCriticalPoints = context.gpxCriticalPoints,
+            estimatedDurationMin = context.estimatedDurationMin,
+            sunriseIso = dailyMeta?.sunriseIso,
+            sunsetIso = dailyMeta?.sunsetIso,
+            pastRain24hMm = past24hMm,
+            pastRain72hMm = past72hMm,
+            modelSpread = spread,
+            regionalAlert = context.regionalAlert,
+            nearestSnowStation = context.nearestSnowStation,
+            observedStation = context.observedStation
         )
     }
 
@@ -217,7 +235,7 @@ object ExcursionRiskEngine {
         val value = if (bulletin.isOfficial && bulletin.dangerLevel != null) {
             "Grado ${bulletin.dangerLevel} · ${bulletin.dangerLabel}"
         } else {
-            "Nessun bollettino ufficiale"
+            "Nessun bollettino attivo"
         }
         return RiskItem(
             id = "avalanche",
@@ -251,7 +269,7 @@ object ExcursionRiskEngine {
             level = level,
             primaryValue = "Neve $snowText",
             detail = "Zero termico: $freezeText · Quota target: $peakElevM m",
-            modelNote = "ICON-CH1 · ICON-2I · ICON-D2 · ECMWF · GFS"
+            modelNote = "ICON-CH1 · ICON-2I · ICON-D2 · ICON-EU · ECMWF · GFS"
         )
     }
 
@@ -289,7 +307,9 @@ object ExcursionRiskEngine {
         effectiveWind: Double
     ): RiskItem {
         val (modT, highT, extT) = when (activity) {
+            ExcursionActivity.VIA_FERRATA_CLIMBING -> Triple(28.0, 45.0, 65.0)
             ExcursionActivity.ALPINISM, ExcursionActivity.PISTE_SKI -> Triple(30.0, 50.0, 70.0)
+            ExcursionActivity.ROAD_GRAVEL_CYCLING -> Triple(32.0, 50.0, 75.0)
             ExcursionActivity.SKI_TOURING, ExcursionActivity.SNOWSHOEING, ExcursionActivity.MTB -> Triple(35.0, 55.0, 80.0)
             ExcursionActivity.TREKKING, ExcursionActivity.TRAIL_RUNNING -> Triple(40.0, 60.0, 85.0)
             ExcursionActivity.RUNNING -> Triple(45.0, 70.0, 95.0)
@@ -309,7 +329,7 @@ object ExcursionRiskEngine {
             level = level,
             primaryValue = "${maxGust.roundToInt()} km/h (Bft ${bft.force})",
             detail = "${bft.labelIt}$w80",
-            modelNote = "Tutti i 6 modelli (10m) + 4 modelli (80m)"
+            modelNote = "Tutti i 7 modelli (10m) + 4 high-res (80m)"
         )
     }
 
@@ -318,13 +338,13 @@ object ExcursionRiskEngine {
         maxPrecipRate: Double,
         maxCape: Double
     ): RiskItem {
-        val strict = activity == ExcursionActivity.ALPINISM ||
-            activity == ExcursionActivity.TREKKING ||
-            activity == ExcursionActivity.TRAIL_RUNNING
+        val ferrata = activity == ExcursionActivity.VIA_FERRATA_CLIMBING
+        val strict = ferrata || activity == ExcursionActivity.ALPINISM ||
+            activity == ExcursionActivity.TREKKING || activity == ExcursionActivity.TRAIL_RUNNING
         val level = when {
-            maxCape >= 1500.0 || maxPrecipRate >= 10.0 -> RiskLevel.EXTREME
-            maxCape >= (if (strict) 500.0 else 800.0) || maxPrecipRate >= 5.0 -> RiskLevel.HIGH
-            maxCape >= 300.0 || maxPrecipRate >= 1.5 -> RiskLevel.MODERATE
+            maxCape >= (if (ferrata) 900.0 else 1500.0) || maxPrecipRate >= 10.0 -> RiskLevel.EXTREME
+            maxCape >= (if (ferrata) 350.0 else if (strict) 500.0 else 800.0) || maxPrecipRate >= 5.0 -> RiskLevel.HIGH
+            maxCape >= (if (ferrata) 200.0 else 300.0) || maxPrecipRate >= 1.5 -> RiskLevel.MODERATE
             else -> RiskLevel.LOW
         }
         return RiskItem(
@@ -334,7 +354,7 @@ object ExcursionRiskEngine {
             level = level,
             primaryValue = "CAPE ${maxCape.roundToInt()} J/kg",
             detail = "Pioggia max ${String.format(Locale.US, "%.1f", maxPrecipRate)} mm/h",
-            modelNote = "ICON-2I · ICON-CH1 · AROME · ICON-D2 · ECMWF · GFS"
+            modelNote = "ICON-2I · ICON-CH1 · AROME · ICON-D2 · ICON-EU · ECMWF · GFS"
         )
     }
 
@@ -345,7 +365,8 @@ object ExcursionRiskEngine {
     ): RiskItem {
         val heatSensitive = activity == ExcursionActivity.RUNNING ||
             activity == ExcursionActivity.TRAIL_RUNNING ||
-            activity == ExcursionActivity.MTB
+            activity == ExcursionActivity.MTB ||
+            activity == ExcursionActivity.ROAD_GRAVEL_CYCLING
         val level = when {
             minApparent <= -20.0 -> RiskLevel.EXTREME
             minApparent <= -10.0 || (heatSensitive && maxApparent >= 34.0) -> RiskLevel.HIGH
@@ -373,7 +394,8 @@ object ExcursionRiskEngine {
         val label = if (minVisM < 1000.0) "${minVisM.roundToInt()} m" else "${String.format(Locale.US, "%.1f", visKm)} km"
         val strict = activity == ExcursionActivity.PISTE_SKI ||
             activity == ExcursionActivity.SKI_TOURING ||
-            activity == ExcursionActivity.ALPINISM
+            activity == ExcursionActivity.ALPINISM ||
+            activity == ExcursionActivity.VIA_FERRATA_CLIMBING
         val level = when {
             minVisM < 150.0 -> RiskLevel.EXTREME
             minVisM < (if (strict) 500.0 else 300.0) -> RiskLevel.HIGH
@@ -390,14 +412,70 @@ object ExcursionRiskEngine {
             modelNote = "GFS / copertura nuvolosa"
         )
     }
+}
 
+private data class WindowMetrics(
+    val maxGust: Double,
+    val maxWind80: Double,
+    val effectiveWind: Double,
+    val totalSnow24h: Double,
+    val dayPrecipMm: Double,
+    val maxSnowDepthM: Double,
+    val maxSnowRate: Double,
+    val maxPrecipRate: Double,
+    val maxCape: Double,
+    val minVisM: Double?,
+    val minApparent: Double,
+    val maxApparent: Double,
+    val freezingRange: IntRange?,
+    val snowlineRange: IntRange?
+)
+
+private fun extractWindowMetrics(window: List<MountainHourlyConsensus>): WindowMetrics {
+    val maxGust = window.maxOfOrNull { it.windGusts10mKmh } ?: 0.0
+    val maxWind80 = window.mapNotNull { it.windSpeed80mKmh }.maxOrNull() ?: 0.0
+    val freezingMin = window.mapNotNull { it.freezingLevelMinM ?: it.freezingLevelM }.minOrNull()?.roundToInt()
+    val freezingMax = window.mapNotNull { it.freezingLevelMaxM ?: it.freezingLevelM }.maxOrNull()?.roundToInt()
+    val snowlineMin = window.mapNotNull { it.snowlineM }.minOrNull()
+    val snowlineMax = window.mapNotNull { it.snowlineM }.maxOrNull()
+    return WindowMetrics(
+        maxGust = maxGust,
+        maxWind80 = maxWind80,
+        effectiveWind = max(maxGust, maxWind80),
+        totalSnow24h = window.sumOf { it.snowfallCm },
+        dayPrecipMm = window.sumOf { it.precipMm },
+        maxSnowDepthM = window.mapNotNull { it.snowDepthM }.maxOrNull() ?: 0.0,
+        maxSnowRate = window.maxOfOrNull { it.snowfallCm } ?: 0.0,
+        maxPrecipRate = window.maxOfOrNull { it.precipMm } ?: 0.0,
+        maxCape = window.mapNotNull { it.capeJkg }.maxOrNull() ?: 0.0,
+        minVisM = window.mapNotNull { it.visibilityM }.minOrNull(),
+        minApparent = window.minOfOrNull { it.apparentTempC } ?: 0.0,
+        maxApparent = window.maxOfOrNull { it.apparentTempC } ?: 0.0,
+        freezingRange = if (freezingMin != null && freezingMax != null) freezingMin..freezingMax else null,
+        snowlineRange = if (snowlineMin != null && snowlineMax != null) snowlineMin..snowlineMax else null
+    )
+}
+
+private fun formatOverallSummary(
+    overall: RiskLevel,
+    activity: ExcursionActivity,
+    isOtherDay: Boolean
+): String {
+    val periodLabel = if (isOtherDay) "nella giornata selezionata" else "nelle prossime 24 ore"
+    return when (overall) {
+        RiskLevel.EXTREME -> "Condizioni critiche per ${activity.label}. Sconsigliata l'uscita in quota."
+        RiskLevel.HIGH -> "Rischi elevati previsti per ${activity.label}. Valutare rinvio o percorso alternativo."
+        RiskLevel.MODERATE -> "Condizioni gestibili con cautela per ${activity.label}. Verificare i dettagli sotto."
+        RiskLevel.LOW -> "Condizioni favorevoli per ${activity.label} $periodLabel."
+    }
 }
 
 private fun isWinterRelevant(activity: ExcursionActivity): Boolean =
     activity == ExcursionActivity.SKI_TOURING ||
         activity == ExcursionActivity.PISTE_SKI ||
         activity == ExcursionActivity.SNOWSHOEING ||
-        activity == ExcursionActivity.ALPINISM
+        activity == ExcursionActivity.ALPINISM ||
+        activity == ExcursionActivity.VIA_FERRATA_CLIMBING
 
 private fun resolveAnchorDate(window: List<MountainHourlyConsensus>): LocalDate? {
     val iso = window.firstOrNull()?.timeIso?.take(10) ?: return null
@@ -441,7 +519,7 @@ private fun resolveAvalanche(
         regionName = "Fuori copertura o fuori stagione",
         dangerLevel = null,
         dangerLabel = "Non disponibile",
-        summary = "Nessun bollettino ufficiale EAWS/AINEVA attivo per questa zona o stagione.",
+        summary = "Nessun bollettino ufficiale EAWS/AINEVA/Meteomont attivo per questa zona o stagione.",
         estimatedNotice = estimate
     )
 }

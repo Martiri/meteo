@@ -1,24 +1,43 @@
 package it.franco.meteo.domain.excursion
 
 import androidx.compose.runtime.Immutable
+import it.franco.meteo.domain.model.ObservedStationReading
 import it.franco.meteo.domain.model.RiskLevel
+
+enum class ExcursionMode {
+    PLACE,
+    GPX
+}
 
 enum class ExcursionActivity(val label: String, val shortDesc: String) {
     TREKKING("Trekking", "Escursionismo su sentiero"),
+    VIA_FERRATA_CLIMBING("Ferrata / Arramp.", "Vie ferrate e roccia esposta"),
+    ALPINISM("Alpinismo", "Creste, ghiacciai e quota"),
     SKI_TOURING("Scialpinismo", "Fuoripista e pelli"),
-    PISTE_SKI("Sci su pista", "Comprensori e impianti"),
     SNOWSHOEING("Ciaspole", "Itinerari innevati"),
-    ALPINISM("Alpinismo", "Ferrate e creste esposte"),
     TRAIL_RUNNING("Trail Running", "Corsa in montagna"),
+    ROAD_GRAVEL_CYCLING("Bici / Gravel", "Strada, colli e sterrato"),
+    MTB("MTB", "Mountain bike e discese"),
     RUNNING("Corsa", "Strada e parco"),
-    MTB("MTB", "Mountain bike e discese")
+    PISTE_SKI("Sci su pista", "Comprensori e impianti")
 }
 
 @Immutable
 data class GpxPoint(
     val latitude: Double,
     val longitude: Double,
-    val elevationM: Int
+    val elevationM: Int,
+    val distanceKm: Double = 0.0,
+    val slopePercent: Int = 0
+)
+
+@Immutable
+data class RoutePin(
+    val id: String,
+    val name: String,
+    val distanceKm: Double,
+    val elevationM: Int = 0,
+    val note: String = ""
 )
 
 @Immutable
@@ -28,7 +47,9 @@ data class GpxSummary(
     val elevationGainM: Int,
     val startPoint: GpxPoint,
     val peakPoint: GpxPoint,
-    val endPoint: GpxPoint
+    val endPoint: GpxPoint,
+    val profilePoints: List<GpxPoint> = emptyList(),
+    val waypoints: List<RoutePin> = emptyList()
 )
 
 @Immutable
@@ -39,7 +60,9 @@ data class ExcursionTarget(
     val longitude: Double,
     val startElevationM: Int,
     val peakElevationM: Int,
-    val gpxTrack: GpxSummary? = null
+    val gpxTrack: GpxSummary? = null,
+    val isPreset: Boolean = false,
+    val savedRouteId: Long? = null
 )
 
 @Immutable
@@ -54,7 +77,55 @@ data class AvalancheBulletin(
     val problems: List<String> = emptyList(),
     val summary: String,
     val attribution: String = "",
-    val estimatedNotice: String? = null
+    val estimatedNotice: String? = null,
+    val snowElevationNorth: String? = null,
+    val snowElevationSouth: String? = null
+)
+
+@Immutable
+data class NearestSnowStation(
+    val name: String,
+    val municipality: String,
+    val elevationM: Int,
+    val distanceKm: Double,
+    val aspect: String = "",
+    val snowDepthCm: String = "N/D",
+    val freshSnow24hCm: String = "N/D",
+    val tempMinC: String = "N/D",
+    val tempMaxC: String = "N/D",
+    val windNote: String = "",
+    val observedAt: String = ""
+)
+
+@Immutable
+data class EmiliaRomagnaAlertSummary(
+    val zoneCode: String,
+    val zoneLabel: String,
+    val title: String,
+    val description: String = "",
+    val validFrom: String = "",
+    val validTo: String = "",
+    val hazards: Map<String, String> = emptyMap(),
+    val avalancheLevel: String? = null
+) {
+    val maxSeverity: String
+        get() {
+            val all = hazards.values + listOfNotNull(avalancheLevel)
+            return when {
+                all.any { it.equals("red", true) } -> "red"
+                all.any { it.equals("orange", true) } -> "orange"
+                all.any { it.equals("yellow", true) } -> "yellow"
+                else -> "green"
+            }
+        }
+}
+
+@Immutable
+data class MountainDailyMeta(
+    val dateIso: String,
+    val sunriseIso: String? = null,
+    val sunsetIso: String? = null,
+    val uvIndexMax: Double? = null
 )
 
 @Immutable
@@ -105,7 +176,91 @@ data class MountainHourlyConsensus(
     val humidityPercent: Int,
     val cloudCoverPercent: Int,
     val modelsUsed: List<String>,
-    val weatherCode: Int = 0
+    val weatherCode: Int = 0,
+    val tempSpreadC: Double? = null,
+    val highResModelCount: Int = 0
+)
+
+@Immutable
+data class ModelSpreadSummary(
+    val activeModelCount: Int,
+    val highResModelCount: Int,
+    val tempSpreadC: Double?,
+    val reliabilityLabel: String,
+    val level: RiskLevel
+)
+
+@Immutable
+data class GpxPointEvaluation(
+    val index: Int,
+    val point: GpxPoint,
+    val etaMinutesFromMidnight: Int,
+    val etaLabel: String,
+    val tempC: Double,
+    val apparentTempC: Double,
+    val wind10mKmh: Double,
+    val gustKmh: Double,
+    val wind80mKmh: Double?,
+    val precipMm: Double,
+    val snowfallCm: Double,
+    val freezingLevelM: Int?,
+    val snowlineM: Int?,
+    val visibilityM: Double?,
+    val capeJkg: Double?,
+    val level: RiskLevel,
+    val reason: String
+)
+
+@Immutable
+data class GpxCriticalPoint(
+    val index: Int,
+    val distanceKm: Double,
+    val elevationM: Int,
+    val kind: String,
+    val shortLabel: String,
+    val level: RiskLevel
+)
+
+@Immutable
+data class DayOutlookSummary(
+    val dateIso: String,
+    val shortLabel: String,
+    val subLabel: String,
+    val dateLabelIt: String,
+    val overallLevel: RiskLevel,
+    val score: Int,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val maxGustKmh: Double,
+    val totalPrecipMm: Double,
+    val totalSnowfallCm: Double,
+    val highResCovered: Boolean,
+    val isBestDay: Boolean = false,
+    val summaryNote: String = ""
+)
+
+@Immutable
+data class ExcursionAnalysisContext(
+    val selectedDateIso: String? = null,
+    val departureHour: Int = 8,
+    val paceMultiplier: Double = 1.0,
+    val dailyMetaByDate: Map<String, MountainDailyMeta> = emptyMap(),
+    val regionalAlert: EmiliaRomagnaAlertSummary? = null,
+    val nearestSnowStation: NearestSnowStation? = null,
+    val gpxEvaluations: List<GpxPointEvaluation> = emptyList(),
+    val gpxCriticalPoints: List<GpxCriticalPoint> = emptyList(),
+    val estimatedDurationMin: Int = 0,
+    val observedStation: ObservedStationReading? = null
+)
+
+@Immutable
+data class SavedExcursionRoute(
+    val id: Long = 0L,
+    val name: String,
+    val region: String,
+    val activity: ExcursionActivity,
+    val gpxTrack: GpxSummary,
+    val createdAtEpochMs: Long = System.currentTimeMillis()
 )
 
 enum class ExcursionMacroSlot(
@@ -180,5 +335,21 @@ data class ExcursionReport(
     val modelsContributing: List<String>,
     val fetchedAtEpochMs: Long,
     val tomorrow: ExcursionTomorrowForecast? = null,
-    val today: ExcursionTomorrowForecast? = null
+    val today: ExcursionTomorrowForecast? = null,
+    val selectedDateIso: String? = null,
+    val departureHour: Int = 8,
+    val paceMultiplier: Double = 1.0,
+    val dayOutlooks: List<DayOutlookSummary> = emptyList(),
+    val selectedDayForecast: ExcursionTomorrowForecast? = null,
+    val gpxEvaluations: List<GpxPointEvaluation> = emptyList(),
+    val gpxCriticalPoints: List<GpxCriticalPoint> = emptyList(),
+    val estimatedDurationMin: Int = 0,
+    val sunriseIso: String? = null,
+    val sunsetIso: String? = null,
+    val pastRain24hMm: Double = 0.0,
+    val pastRain72hMm: Double = 0.0,
+    val modelSpread: ModelSpreadSummary? = null,
+    val regionalAlert: EmiliaRomagnaAlertSummary? = null,
+    val nearestSnowStation: NearestSnowStation? = null,
+    val observedStation: ObservedStationReading? = null
 )

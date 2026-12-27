@@ -77,6 +77,9 @@ object ConsensusEngine {
     private const val HIGH_PRECIP_PROB_THRESHOLD = 55
 
     fun modelWeight(modelId: String): Double = when (modelId) {
+        "meteoswiss_icon_ch1" -> 0.45
+        "italia_meteo_arpae_icon_2i" -> 0.45
+        "icon_d2" -> 0.40
         "ecmwf_ifs025" -> 0.40
         "icon_eu" -> 0.40
         "meteofrance_arome_france_hd" -> 0.35
@@ -404,6 +407,7 @@ private fun mergeSingleHourly(
     val dirs80m = samples.mapNotNull { s -> s.windDirection80mDeg?.let { s.modelId to it } }
     val pressures = hourlyField(samples) { it.pressureHpa }
     val cloudCovers = hourlyField(samples) { it.cloudCoverPercent?.toDouble() }
+    val dewPoints = hourlyField(samples) { it.dewPointC }
     val codes = samples.mapNotNull { s -> s.weatherCode?.let { s.modelId to it } }
     val precipInputs = samples.map {
         PrecipModelInput(it.modelId, it.precipitationProbability, it.precipitationMm, it.snowfallCm)
@@ -412,7 +416,15 @@ private fun mergeSingleHourly(
     val temp = ConsensusEngine.weightedAverageOrZero(temps)
     val snow = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.snowfallCm })
     val cloud = if (cloudCovers.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(cloudCovers).roundToInt() else null
+    val dewPoint = if (dewPoints.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(dewPoints) else null
     val wind = ConsensusEngine.weightedAverageOrZero(winds)
+    val modelCount = samples.map { it.modelId }.distinct().size
+    val tempSpread = if (temps.size >= 2) {
+        val tVals = temps.map { it.second }
+        (tVals.max() - tVals.min()) / 2.0
+    } else {
+        null
+    }
 
     return HourlyForecast(
         timeIso = timeIso,
@@ -432,6 +444,10 @@ private fun mergeSingleHourly(
         humidityPercent = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.humidityPercent?.toDouble() })
             .roundToInt().coerceIn(0, 100),
         pressureHpa = if (pressures.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(pressures) else 1013.0,
-        uvIndex = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.uvIndex })
+        uvIndex = ConsensusEngine.weightedAverageOrZero(hourlyField(samples) { it.uvIndex }),
+        dewPointC = dewPoint,
+        cloudCoverPercent = (cloud ?: 0).coerceIn(0, 100),
+        activeModelCount = modelCount,
+        tempSpreadC = tempSpread
     )
 }

@@ -1,40 +1,55 @@
 package it.franco.meteo.domain.excursion
 
 import it.franco.meteo.domain.consensus.ConsensusEngine
+import it.franco.meteo.domain.model.RiskLevel
+import java.util.Locale
 import kotlin.math.roundToInt
 
+private val HIGH_RES_MODELS = setOf(
+    "meteoswiss_icon_ch1",
+    "italia_meteo_arpae_icon_2i",
+    "icon_d2",
+    "meteofrance_arome_france_hd"
+)
+
 object ExcursionConsensusEngine {
-
-    private val HIGH_RES_MODELS = setOf(
-        "meteoswiss_icon_ch1",
-        "italia_meteo_arpae_icon_2i",
-        "icon_d2",
-        "meteofrance_arome_france_hd"
-    )
-
-    private fun snowWeight(modelId: String): Double = when (modelId) {
-        "meteoswiss_icon_ch1" -> 0.45
-        "italia_meteo_arpae_icon_2i" -> 0.40
-        "icon_d2" -> 0.35
-        "ecmwf_ifs025" -> 0.30
-        "gfs_seamless" -> 0.20
-        else -> 0.25
-    }
-
-    private fun precipWeight(modelId: String): Double = when (modelId) {
-        "italia_meteo_arpae_icon_2i" -> 0.40
-        "meteoswiss_icon_ch1" -> 0.40
-        "meteofrance_arome_france_hd" -> 0.40
-        "icon_d2" -> 0.35
-        "ecmwf_ifs025" -> 0.30
-        "gfs_seamless" -> 0.20
-        else -> 0.25
-    }
 
     fun merge(samplesByTime: Map<String, List<MountainModelSample>>): List<MountainHourlyConsensus> {
         return samplesByTime.entries
             .sortedBy { it.key }
             .mapNotNull { (timeIso, samples) -> mergeSingleHour(timeIso, samples) }
+    }
+
+    fun computePastRainMm(
+        hourly: List<MountainHourlyConsensus>,
+        anchorDateIso: String
+    ): Pair<Double, Double> {
+        val pastHours = hourly.filter { it.timeIso.take(10) < anchorDateIso }
+        if (pastHours.isEmpty()) return 0.0 to 0.0
+        val rain72 = pastHours.takeLast(72).sumOf { it.precipMm }
+        val rain24 = pastHours.takeLast(24).sumOf { it.precipMm }
+        return rain24 to rain72
+    }
+
+    fun computeModelSpread(window: List<MountainHourlyConsensus>): ModelSpreadSummary {
+        val maxModels = window.maxOfOrNull { it.modelsUsed.size } ?: 0
+        val highResCount = window.maxOfOrNull { it.highResModelCount } ?: 0
+        val spreads = window.mapNotNull { it.tempSpreadC }
+        val avgSpread = if (spreads.isNotEmpty()) spreads.average() else null
+        val (label, level) = when {
+            avgSpread == null && highResCount == 0 -> "Solo run sinottico" to RiskLevel.MODERATE
+            avgSpread != null && avgSpread > 1.4 -> "Bassa (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.HIGH
+            avgSpread != null && avgSpread > 0.7 -> "Media (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.MODERATE
+            highResCount >= 2 -> "Alta (accordo High-Res)" to RiskLevel.LOW
+            else -> "Buona" to RiskLevel.LOW
+        }
+        return ModelSpreadSummary(
+            activeModelCount = maxModels,
+            highResModelCount = highResCount,
+            tempSpreadC = avgSpread?.let { (it * 10.0).roundToInt() / 10.0 },
+            reliabilityLabel = label,
+            level = level
+        )
     }
 
     private fun mergeSingleHour(
@@ -64,6 +79,9 @@ object ExcursionConsensusEngine {
             .roundToInt().coerceIn(0, 100)
         val capeMax = samples.mapNotNull { it.capeJkg }.maxOrNull()
         val weatherCodeVal = resolveWeatherCode(samples, precipVal, snowVal, capeMax, cloudVal)
+        val distinctModels = samples.map { it.modelId }.distinct()
+        val tempValues = samples.mapNotNull { it.temperatureC }
+        val tempSpread = if (tempValues.size >= 2) (tempValues.max() - tempValues.min()) / 2.0 else null
 
         return MountainHourlyConsensus(
             timeIso = timeIso,
@@ -86,8 +104,10 @@ object ExcursionConsensusEngine {
             windDirDeg = ConsensusEngine.weightedCircularMeanDeg(dirs),
             humidityPercent = humVal,
             cloudCoverPercent = cloudVal,
-            modelsUsed = samples.map { it.modelId }.distinct(),
-            weatherCode = weatherCodeVal
+            modelsUsed = distinctModels,
+            weatherCode = weatherCodeVal,
+            tempSpreadC = tempSpread,
+            highResModelCount = distinctModels.count { it in HIGH_RES_MODELS }
         )
     }
 
@@ -120,39 +140,60 @@ object ExcursionConsensusEngine {
             else -> 0
         }
     }
+}
 
-    private fun preferHighRes(values: List<Pair<String, Double>>): List<Pair<String, Double>> {
-        val highRes = values.filter { it.first in HIGH_RES_MODELS }
-        return highRes.ifEmpty { values }
+private fun snowWeight(modelId: String): Double = when (modelId) {
+    "meteoswiss_icon_ch1" -> 0.45
+    "italia_meteo_arpae_icon_2i" -> 0.40
+    "icon_d2" -> 0.35
+    "icon_eu" -> 0.35
+    "ecmwf_ifs025" -> 0.30
+    "gfs_seamless" -> 0.20
+    else -> 0.25
+}
+
+private fun precipWeight(modelId: String): Double = when (modelId) {
+    "italia_meteo_arpae_icon_2i" -> 0.40
+    "meteoswiss_icon_ch1" -> 0.40
+    "meteofrance_arome_france_hd" -> 0.40
+    "icon_d2" -> 0.35
+    "icon_eu" -> 0.35
+    "ecmwf_ifs025" -> 0.30
+    "gfs_seamless" -> 0.20
+    else -> 0.25
+}
+
+private fun preferHighRes(values: List<Pair<String, Double>>): List<Pair<String, Double>> {
+    val highRes = values.filter { it.first in HIGH_RES_MODELS }
+    return highRes.ifEmpty { values }
+}
+
+private fun weightedFieldPreferHighRes(
+    samples: List<MountainModelSample>,
+    selector: (MountainModelSample) -> Double?,
+    weightFn: (String) -> Double
+): Double? {
+    val all = samples.mapNotNull { s -> selector(s)?.let { s.modelId to it } }
+    return weightedAvg(preferHighRes(all), weightFn)
+}
+
+private fun weightedField(
+    samples: List<MountainModelSample>,
+    selector: (MountainModelSample) -> Double?,
+    weightFn: (String) -> Double
+): Double? = weightedAvg(samples.mapNotNull { s -> selector(s)?.let { s.modelId to it } }, weightFn)
+
+private fun weightedAvg(
+    values: List<Pair<String, Double>>,
+    weightFn: (String) -> Double
+): Double? {
+    if (values.isEmpty()) return null
+    var sumW = 0.0
+    var sumV = 0.0
+    for ((model, value) in values) {
+        val w = weightFn(model)
+        sumV += value * w
+        sumW += w
     }
-
-    private fun weightedFieldPreferHighRes(
-        samples: List<MountainModelSample>,
-        selector: (MountainModelSample) -> Double?,
-        weightFn: (String) -> Double
-    ): Double? {
-        val all = samples.mapNotNull { s -> selector(s)?.let { s.modelId to it } }
-        return weightedAvg(preferHighRes(all), weightFn)
-    }
-
-    private fun weightedField(
-        samples: List<MountainModelSample>,
-        selector: (MountainModelSample) -> Double?,
-        weightFn: (String) -> Double
-    ): Double? = weightedAvg(samples.mapNotNull { s -> selector(s)?.let { s.modelId to it } }, weightFn)
-
-    private fun weightedAvg(
-        values: List<Pair<String, Double>>,
-        weightFn: (String) -> Double
-    ): Double? {
-        if (values.isEmpty()) return null
-        var sumW = 0.0
-        var sumV = 0.0
-        for ((model, value) in values) {
-            val w = weightFn(model)
-            sumV += value * w
-            sumW += w
-        }
-        return if (sumW > 0.0) sumV / sumW else null
-    }
+    return if (sumW > 0.0) sumV / sumW else null
 }

@@ -1,0 +1,341 @@
+package it.franco.meteo.domain.excursion
+
+import it.franco.meteo.domain.model.RiskLevel
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+data class AnchorForecastSeries(
+    val anchor: GpxPoint,
+    val hourly: List<MountainHourlyConsensus>
+)
+
+object GpxProfileEngine {
+
+    private const val LAPSE_RATE_C_PER_100M = -0.65
+
+    fun selectAnchorPoints(points: List<GpxPoint>, maxAnchors: Int = 6): List<GpxPoint> {
+        if (points.size <= maxAnchors) return points
+        val peakIdx = points.indices.maxByOrNull { points[it].elevationM } ?: 0
+        val chosenIndices = linkedSetOf(0, points.lastIndex, peakIdx)
+        val slots = (maxAnchors - chosenIndices.size).coerceAtLeast(0)
+        if (slots > 0) {
+            val stride = (points.lastIndex.toDouble()) / (slots + 1)
+            for (k in 1..slots) {
+                chosenIndices.add((k * stride).roundToInt().coerceIn(0, points.lastIndex))
+            }
+        }
+        return chosenIndices.sorted().map { points[it] }
+    }
+
+    fun sportSpeedParams(activity: ExcursionActivity): Triple<Double, Double, Double> = when (activity) {
+        ExcursionActivity.TREKKING -> Triple(3.9, 360.0, 1200.0)
+        ExcursionActivity.VIA_FERRATA_CLIMBING -> Triple(3.0, 290.0, 1000.0)
+        ExcursionActivity.ALPINISM -> Triple(2.8, 280.0, 950.0)
+        ExcursionActivity.SKI_TOURING -> Triple(4.5, 380.0, 1800.0)
+        ExcursionActivity.SNOWSHOEING -> Triple(3.0, 290.0, 1100.0)
+        ExcursionActivity.TRAIL_RUNNING -> Triple(7.2, 680.0, 2000.0)
+        ExcursionActivity.ROAD_GRAVEL_CYCLING -> Triple(15.5, 950.0, 3500.0)
+        ExcursionActivity.MTB -> Triple(11.8, 760.0, 2800.0)
+        ExcursionActivity.RUNNING -> Triple(8.6, 720.0, 2200.0)
+        ExcursionActivity.PISTE_SKI -> Triple(10.0, 650.0, 3000.0)
+    }
+
+    fun computeCumulativeOffsetsMin(
+        points: List<GpxPoint>,
+        activity: ExcursionActivity,
+        paceMultiplier: Double = 1.0
+    ): List<Double> {
+        if (points.isEmpty()) return emptyList()
+        val (kmh, gainPerHour, dropPerHour) = sportSpeedParams(activity)
+        val safePace = paceMultiplier.coerceIn(0.6, 1.8)
+        val offsets = mutableListOf(0.0)
+        var acc = 0.0
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val dd = max(0.0, curr.distanceKm - prev.distanceKm)
+            val de = max(0, curr.elevationM - prev.elevationM)
+            val drop = max(0, prev.elevationM - curr.elevationM)
+            acc += ((dd / kmh) * 60.0 + (de / gainPerHour) * 60.0 + (drop / dropPerHour) * 15.0) * safePace
+            offsets.add(acc)
+        }
+        return offsets
+    }
+
+    fun estimateDurationMin(
+        points: List<GpxPoint>,
+        activity: ExcursionActivity,
+        paceMultiplier: Double = 1.0
+    ): Int = computeCumulativeOffsetsMin(points, activity, paceMultiplier).lastOrNull()?.roundToInt() ?: 0
+
+    fun evaluateContinuousProfile(
+        points: List<GpxPoint>,
+        anchors: List<AnchorForecastSeries>,
+        targetDateIso: String,
+        departureHour: Int,
+        paceMultiplier: Double,
+        activity: ExcursionActivity,
+        pastRain72hMm: Double,
+        sunsetMinutesFromMidnight: Int?
+    ): Pair<List<GpxPointEvaluation>, List<GpxCriticalPoint>> {
+        if (points.isEmpty() || anchors.isEmpty()) return emptyList<GpxPointEvaluation>() to emptyList()
+        val offsets = computeCumulativeOffsetsMin(points, activity, paceMultiplier)
+        val sortedAnchors = anchors.sortedBy { it.anchor.distanceKm }
+
+        val evaluations = points.mapIndexed { idx, pt ->
+            val etaMin = (departureHour * 60) + offsets[idx].roundToInt()
+            val targetHour = (etaMin / 60).coerceIn(0, 23)
+            val bracket = findBracketAnchors(sortedAnchors, pt.distanceKm)
+            val hLeft = pickHourForDate(bracket.left.hourly, targetDateIso, targetHour)
+            val hRight = pickHourForDate(bracket.right.hourly, targetDateIso, targetHour)
+            val ctx = PointEvalContext(idx, pt, etaMin, bracket, hLeft, hRight, activity, pastRain72hMm, sunsetMinutesFromMidnight)
+            evaluatePoint(ctx)
+        }
+        val criticals = findCriticalPoints(evaluations, points.last().distanceKm, sunsetMinutesFromMidnight)
+        return evaluations to criticals
+    }
+
+    fun formatMinutes(totalMin: Int): String {
+        val m = ((totalMin % 1440) + 1440) % 1440
+        return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
+    }
+}
+
+private const val LAPSE_RATE_C_PER_100M = -0.65
+
+private data class AnchorBracket(
+    val left: AnchorForecastSeries,
+    val right: AnchorForecastSeries,
+    val ratio: Double
+)
+
+private data class PointEvalContext(
+    val idx: Int,
+    val pt: GpxPoint,
+    val etaMin: Int,
+    val bracket: AnchorBracket,
+    val hLeft: MountainHourlyConsensus?,
+    val hRight: MountainHourlyConsensus?,
+    val activity: ExcursionActivity,
+    val pastRain72hMm: Double,
+    val sunsetMin: Int?
+)
+
+private data class PointRiskInput(
+    val pt: GpxPoint,
+    val etaMin: Int,
+    val tempC: Double,
+    val gustKmh: Double,
+    val wind80m: Double?,
+    val precipMm: Double,
+    val snowCm: Double,
+    val freezingM: Int?,
+    val snowlineM: Int?,
+    val visM: Double?,
+    val cape: Double?,
+    val activity: ExcursionActivity,
+    val pastRain72hMm: Double,
+    val sunsetMin: Int?
+)
+
+private fun evaluatePoint(ctx: PointEvalContext): GpxPointEvaluation {
+    val ratio = ctx.bracket.ratio
+    val aLeft = ctx.bracket.left.anchor
+    val aRight = ctx.bracket.right.anchor
+    val baseTemp = lerp(ctx.hLeft?.tempC, ctx.hRight?.tempC, ratio) ?: 0.0
+    val baseApp = lerp(ctx.hLeft?.apparentTempC, ctx.hRight?.apparentTempC, ratio) ?: baseTemp
+    val refElev = aLeft.elevationM + (aRight.elevationM - aLeft.elevationM) * ratio
+    val delta100m = (ctx.pt.elevationM - refElev) / 100.0
+    val tempC = baseTemp + delta100m * LAPSE_RATE_C_PER_100M
+    val apparentC = baseApp + delta100m * LAPSE_RATE_C_PER_100M
+
+    val wind10m = lerp(ctx.hLeft?.windSpeed10mKmh, ctx.hRight?.windSpeed10mKmh, ratio) ?: 0.0
+    val gustKmh = lerp(ctx.hLeft?.windGusts10mKmh, ctx.hRight?.windGusts10mKmh, ratio) ?: wind10m
+    val wind80m = lerp(ctx.hLeft?.windSpeed80mKmh, ctx.hRight?.windSpeed80mKmh, ratio)
+    val precipMm = (lerp(ctx.hLeft?.precipMm, ctx.hRight?.precipMm, ratio) ?: 0.0).coerceAtLeast(0.0)
+    val snowCm = (lerp(ctx.hLeft?.snowfallCm, ctx.hRight?.snowfallCm, ratio) ?: 0.0).coerceAtLeast(0.0)
+    val freezingM = lerp(ctx.hLeft?.freezingLevelM, ctx.hRight?.freezingLevelM, ratio)?.roundToInt()
+    val snowlineM = lerp(ctx.hLeft?.snowlineM?.toDouble(), ctx.hRight?.snowlineM?.toDouble(), ratio)?.roundToInt()
+    val visM = lerp(ctx.hLeft?.visibilityM, ctx.hRight?.visibilityM, ratio)
+    val cape = max(ctx.hLeft?.capeJkg ?: 0.0, ctx.hRight?.capeJkg ?: 0.0).takeIf { it > 0.0 }
+
+    val riskInput = PointRiskInput(
+        pt = ctx.pt,
+        etaMin = ctx.etaMin,
+        tempC = tempC,
+        gustKmh = gustKmh,
+        wind80m = wind80m,
+        precipMm = precipMm,
+        snowCm = snowCm,
+        freezingM = freezingM,
+        snowlineM = snowlineM,
+        visM = visM,
+        cape = cape,
+        activity = ctx.activity,
+        pastRain72hMm = ctx.pastRain72hMm,
+        sunsetMin = ctx.sunsetMin
+    )
+    val (level, reason) = classifyPointRisk(riskInput)
+    return GpxPointEvaluation(
+        index = ctx.idx,
+        point = ctx.pt,
+        etaMinutesFromMidnight = ctx.etaMin,
+        etaLabel = GpxProfileEngine.formatMinutes(ctx.etaMin),
+        tempC = tempC,
+        apparentTempC = apparentC,
+        wind10mKmh = wind10m,
+        gustKmh = gustKmh,
+        wind80mKmh = wind80m,
+        precipMm = precipMm,
+        snowfallCm = snowCm,
+        freezingLevelM = freezingM,
+        snowlineM = snowlineM,
+        visibilityM = visM,
+        capeJkg = cape,
+        level = level,
+        reason = reason
+    )
+}
+
+private fun classifyPointRisk(input: PointRiskInput): Pair<RiskLevel, String> {
+    val candidates = listOfNotNull(
+        evaluateWindAndStormRisk(input),
+        evaluateSurfaceAndLightRisk(input)
+    )
+    return candidates.maxByOrNull { it.first.priority }
+        ?: (RiskLevel.LOW to "Condizioni regolari su questo tratto")
+}
+
+private fun windThresholdsFor(activity: ExcursionActivity): Pair<Double, Double> = when (activity) {
+    ExcursionActivity.VIA_FERRATA_CLIMBING -> 28.0 to 45.0
+    ExcursionActivity.ALPINISM, ExcursionActivity.PISTE_SKI -> 30.0 to 50.0
+    ExcursionActivity.ROAD_GRAVEL_CYCLING -> 32.0 to 50.0
+    else -> 38.0 to 58.0
+}
+
+private fun evaluateWindAndStormRisk(input: PointRiskInput): Pair<RiskLevel, String>? {
+    val effWind = max(input.gustKmh, input.wind80m ?: 0.0)
+    val (modW, highW) = windThresholdsFor(input.activity)
+    var best: Pair<RiskLevel, String>? = null
+    fun raise(lvl: RiskLevel, msg: String) {
+        if (best == null || lvl.priority > best!!.first.priority) best = lvl to msg
+    }
+    if (effWind >= highW) raise(RiskLevel.HIGH, "Raffiche ${input.gustKmh.roundToInt()} km/h su tratto esposto")
+    else if (effWind >= modW) raise(RiskLevel.MODERATE, "Vento sostenuto (${input.gustKmh.roundToInt()} km/h)")
+
+    val capeVal = input.cape ?: 0.0
+    if (capeVal >= 500.0) raise(RiskLevel.HIGH, "Fulmini/CAPE ${capeVal.roundToInt()} J/kg")
+    else if (capeVal >= 300.0 && input.activity == ExcursionActivity.VIA_FERRATA_CLIMBING) {
+        raise(RiskLevel.HIGH, "Rischio fulmini su ferrata (CAPE ${capeVal.roundToInt()})")
+    }
+
+    val visM = input.visM
+    if (visM != null && visM < 350.0) raise(RiskLevel.HIGH, "Visibilità critica (${visM.roundToInt()} m)")
+    else if (visM != null && visM < 1200.0) raise(RiskLevel.MODERATE, "Foschia / nubi basse (${visM.roundToInt()} m)")
+    return best
+}
+
+private fun evaluateSurfaceAndLightRisk(input: PointRiskInput): Pair<RiskLevel, String>? {
+    var best: Pair<RiskLevel, String>? = null
+    fun raise(lvl: RiskLevel, msg: String) {
+        if (best == null || lvl.priority > best!!.first.priority) best = lvl to msg
+    }
+    if (input.snowlineM != null && input.pt.elevationM >= input.snowlineM && (input.snowCm >= 0.4 || input.precipMm >= 0.4)) {
+        raise(if (input.snowCm >= 1.5) RiskLevel.HIGH else RiskLevel.MODERATE, "Neve in quota (da ${input.snowlineM} m)")
+    } else if (input.freezingM != null && input.pt.elevationM >= input.freezingM && (input.precipMm >= 0.2 || input.tempC <= 0.5)) {
+        raise(RiskLevel.MODERATE, "Sopra zero termico · rischio ghiaccio")
+    }
+
+    val mudSensitive = input.activity in setOf(
+        ExcursionActivity.MTB,
+        ExcursionActivity.ROAD_GRAVEL_CYCLING,
+        ExcursionActivity.TRAIL_RUNNING,
+        ExcursionActivity.TREKKING
+    )
+    if (mudSensitive && input.pastRain72hMm >= 20.0 && input.pt.slopePercent <= -7) {
+        val mmStr = String.format(Locale.US, "%.0f", input.pastRain72hMm)
+        raise(RiskLevel.MODERATE, "Discesa scivolosa · fango ($mmStr mm/72h)")
+    }
+    if (input.sunsetMin != null && input.etaMin >= input.sunsetMin) {
+        raise(RiskLevel.HIGH, "Dopo il tramonto (${GpxProfileEngine.formatMinutes(input.sunsetMin)})")
+    }
+    return best
+}
+
+private fun findCriticalPoints(
+    evals: List<GpxPointEvaluation>,
+    totalDistKm: Double,
+    sunsetMin: Int?
+): List<GpxCriticalPoint> {
+    if (evals.isEmpty()) return emptyList()
+    val picks = mutableListOf<GpxCriticalPoint>()
+    val minSpacing = max(0.6, totalDistKm * 0.1)
+
+    fun addIfDistinct(ev: GpxPointEvaluation, kind: String, label: String, lvl: RiskLevel = ev.level) {
+        if (picks.none { abs(it.distanceKm - ev.point.distanceKm) < minSpacing }) {
+            picks.add(GpxCriticalPoint(ev.index, ev.point.distanceKm, ev.point.elevationM, kind, label, lvl))
+        }
+    }
+
+    val maxGust = evals.maxByOrNull { it.gustKmh }
+    if (maxGust != null && maxGust.gustKmh >= 30.0) {
+        addIfDistinct(maxGust, "wind", "Raff. ${maxGust.gustKmh.roundToInt()} km/h", maxGust.level)
+    }
+    val freezeCross = evals.zipWithNext().firstOrNull { (a, b) ->
+        val fl = b.freezingLevelM ?: return@firstOrNull false
+        a.point.elevationM < fl && b.point.elevationM >= fl
+    }?.second
+    if (freezeCross != null) {
+        addIfDistinct(freezeCross, "ice", "0°C ${freezeCross.freezingLevelM} m", RiskLevel.MODERATE)
+    }
+    val worstVis = evals.filter { it.visibilityM != null }.minByOrNull { it.visibilityM ?: Double.MAX_VALUE }
+    if (worstVis != null && (worstVis.visibilityM ?: 9999.0) < 1200.0) {
+        addIfDistinct(worstVis, "vis", "Vis. ${worstVis.visibilityM?.roundToInt()} m", worstVis.level)
+    }
+    val darkPoint = if (sunsetMin != null) evals.firstOrNull { it.etaMinutesFromMidnight >= sunsetMin } else null
+    if (darkPoint != null && sunsetMin != null) {
+        addIfDistinct(darkPoint, "dark", "Buio ${GpxProfileEngine.formatMinutes(sunsetMin)}", RiskLevel.HIGH)
+    }
+    return picks.take(4)
+}
+
+private fun findBracketAnchors(
+    sorted: List<AnchorForecastSeries>,
+    distKm: Double
+): AnchorBracket {
+    if (sorted.size == 1 || distKm <= sorted.first().anchor.distanceKm) {
+        return AnchorBracket(sorted.first(), sorted.first(), 0.0)
+    }
+    if (distKm >= sorted.last().anchor.distanceKm) {
+        return AnchorBracket(sorted.last(), sorted.last(), 0.0)
+    }
+    for (i in 0 until sorted.lastIndex) {
+        val l = sorted[i]
+        val r = sorted[i + 1]
+        if (distKm in l.anchor.distanceKm..r.anchor.distanceKm) {
+            val span = (r.anchor.distanceKm - l.anchor.distanceKm).coerceAtLeast(0.001)
+            return AnchorBracket(l, r, (distKm - l.anchor.distanceKm) / span)
+        }
+    }
+    return AnchorBracket(sorted.last(), sorted.last(), 0.0)
+}
+
+private fun pickHourForDate(
+    hourly: List<MountainHourlyConsensus>,
+    dateIso: String,
+    hour: Int
+): MountainHourlyConsensus? {
+    val hh = hour.toString().padStart(2, '0')
+    val dayHours = hourly.filter { it.timeIso.startsWith(dateIso) }
+    return dayHours.firstOrNull { it.timeIso.substringAfter('T', "").startsWith(hh) }
+        ?: dayHours.minByOrNull { abs((it.timeIso.substringAfter('T', "").take(2).toIntOrNull() ?: 12) - hour) }
+        ?: hourly.firstOrNull()
+}
+
+private fun lerp(a: Double?, b: Double?, ratio: Double): Double? = when {
+    a != null && b != null -> a + (b - a) * ratio
+    a != null -> a
+    else -> b
+}
