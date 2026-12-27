@@ -1,6 +1,8 @@
 package it.franco.meteo.ui
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,8 +22,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import it.franco.meteo.BuildConfig
 import it.franco.meteo.ui.components.FloatingBottomBar
 import it.franco.meteo.ui.components.MeteoTab
+import it.franco.meteo.ui.components.UpdateAvailableSheet
 import it.franco.meteo.ui.screens.AirQualityScreen
 import it.franco.meteo.ui.screens.ExcursionActions
 import it.franco.meteo.ui.screens.ExcursionsScreen
@@ -52,6 +56,7 @@ class MainActivity : ComponentActivity() {
             val excursionLoading by vm.excursionLoading.collectAsState()
             val excursionError by vm.excursionError.collectAsState()
             val excursionSearchResults by vm.excursionSearchResults.collectAsState()
+            val availableUpdate by vm.availableUpdate.collectAsState()
 
             var selectedTab by remember { mutableStateOf(MeteoTab.METEO) }
             var showLocations by remember { mutableStateOf(false) }
@@ -154,6 +159,19 @@ class MainActivity : ComponentActivity() {
                             onRemoveFavorite = vm::removeFavorite,
                             onRequestGps = vm::refreshGpsIfPermitted,
                             onDismiss = { showLocations = false }
+                        )
+                    }
+
+                    availableUpdate?.let { update ->
+                        UpdateAvailableSheet(
+                            currentVersion = BuildConfig.VERSION_NAME,
+                            update = update,
+                            onDownload = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl))
+                                runCatching { startActivity(intent) }
+                                vm.dismissUpdatePrompt()
+                            },
+                            onDismiss = vm::dismissUpdatePrompt
                         )
                     }
                 }

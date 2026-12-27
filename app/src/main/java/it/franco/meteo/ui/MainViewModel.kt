@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.franco.meteo.data.local.SettingsDataStore
 import it.franco.meteo.data.location.NativeLocationProvider
+import it.franco.meteo.data.remote.AppUpdateClient
+import it.franco.meteo.data.remote.AppUpdateInfo
 import it.franco.meteo.domain.WeatherRepository
 import it.franco.meteo.domain.excursion.ExcursionActivity
 import it.franco.meteo.domain.excursion.ExcursionReport
@@ -28,6 +30,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = WeatherRepository(application)
     private val settingsStore = SettingsDataStore(application)
     private val locationProvider = NativeLocationProvider(application)
+    private val updateClient = AppUpdateClient()
 
     val settings: StateFlow<AppSettings> = settingsStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
@@ -68,7 +71,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _excursionSearchResults = MutableStateFlow<List<SavedLocation>>(emptyList())
     val excursionSearchResults: StateFlow<List<SavedLocation>> = _excursionSearchResults.asStateFlow()
 
+    private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
+    val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
+
     init {
+        viewModelScope.launch {
+            _availableUpdate.value = updateClient.checkLatestRelease()
+        }
         viewModelScope.launch {
             val initial = repository.ensureDefaultLocation()
             _activeLocation.value = initial
@@ -223,5 +232,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRainThreshold(percent: Int) {
         viewModelScope.launch { settingsStore.updateRainThreshold(percent) }
+    }
+
+    fun dismissUpdatePrompt() {
+        _availableUpdate.value = null
     }
 }
