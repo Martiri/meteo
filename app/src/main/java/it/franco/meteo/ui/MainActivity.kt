@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val selectedExcursionDate by vm.excursion.selectedDate.collectAsState()
             val departureHour by vm.excursion.departureHour.collectAsState()
             val paceMultiplier by vm.excursion.paceMultiplier.collectAsState()
+            val customAvgSpeedKmh by vm.excursion.customAvgSpeedKmh.collectAsState()
             val availableUpdate by vm.availableUpdate.collectAsState()
 
             var selectedTab by remember { mutableStateOf(MeteoTab.METEO) }
@@ -139,7 +140,8 @@ class MainActivity : ComponentActivity() {
                                     savedRoutes = savedExcursionRoutes,
                                     selectedDateIso = selectedExcursionDate,
                                     departureHour = departureHour,
-                                    paceMultiplier = paceMultiplier
+                                    paceMultiplier = paceMultiplier,
+                                    customAvgSpeedKmh = customAvgSpeedKmh
                                 ),
                                 actions = ExcursionActions(
                                     onModeChange = vm.excursion::setMode,
@@ -156,6 +158,9 @@ class MainActivity : ComponentActivity() {
                                     onSelectDate = vm.excursion::selectDate,
                                     onDepartureChange = vm.excursion::setDepartureHour,
                                     onPaceChange = vm.excursion::setPaceMultiplier,
+                                    onCustomAvgSpeedChange = vm.excursion::setCustomAvgSpeedKmh,
+                                    onUpdateStages = vm.excursion::updateStages,
+                                    onClearStages = vm.excursion::clearStages,
                                     onImportGpx = vm.excursion::importGpx,
                                     onRefresh = { vm.excursion.refreshReport(forceNetwork = true) }
                                 )

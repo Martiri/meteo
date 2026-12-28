@@ -87,6 +87,8 @@ object ExcursionRiskEngine {
             selectedDateIso = selectedDateIso,
             departureHour = context.departureHour,
             paceMultiplier = context.paceMultiplier,
+            customAvgSpeedKmh = context.customAvgSpeedKmh,
+            stageSummaries = context.stageSummaries,
             dayOutlooks = dayOutlooks,
             selectedDayForecast = selectedDayForecast,
             gpxEvaluations = context.gpxEvaluations,

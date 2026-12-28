@@ -41,6 +41,37 @@ data class RoutePin(
 )
 
 @Immutable
+data class RouteStage(
+    val id: String,
+    val name: String,
+    val startKm: Double,
+    val endKm: Double,
+    val dateIso: String,
+    val departureHour: Int = 8,
+    val customAvgSpeedKmh: Double? = null
+)
+
+@Immutable
+data class StageEvaluationSummary(
+    val stage: RouteStage,
+    val stageIndex: Int,
+    val distanceKm: Double,
+    val elevationGainM: Int,
+    val elevationLossM: Int,
+    val estimatedDurationMin: Int,
+    val startEtaLabel: String,
+    val endEtaLabel: String,
+    val sunsetLabel: String?,
+    val daylightMarginMin: Int?,
+    val tempMinC: Double,
+    val tempMaxC: Double,
+    val maxGustKmh: Double,
+    val totalPrecipMm: Double,
+    val overallLevel: RiskLevel,
+    val highlightReason: String
+)
+
+@Immutable
 data class GpxSummary(
     val name: String,
     val distanceKm: Double,
@@ -49,7 +80,8 @@ data class GpxSummary(
     val peakPoint: GpxPoint,
     val endPoint: GpxPoint,
     val profilePoints: List<GpxPoint> = emptyList(),
-    val waypoints: List<RoutePin> = emptyList()
+    val waypoints: List<RoutePin> = emptyList(),
+    val stages: List<RouteStage> = emptyList()
 )
 
 @Immutable
@@ -208,7 +240,9 @@ data class GpxPointEvaluation(
     val visibilityM: Double?,
     val capeJkg: Double?,
     val level: RiskLevel,
-    val reason: String
+    val reason: String,
+    val dateIso: String = "",
+    val stageIndex: Int? = null
 )
 
 @Immutable
@@ -244,6 +278,9 @@ data class ExcursionAnalysisContext(
     val selectedDateIso: String? = null,
     val departureHour: Int = 8,
     val paceMultiplier: Double = 1.0,
+    val customAvgSpeedKmh: Double? = null,
+    val stages: List<RouteStage> = emptyList(),
+    val stageSummaries: List<StageEvaluationSummary> = emptyList(),
     val dailyMetaByDate: Map<String, MountainDailyMeta> = emptyMap(),
     val regionalAlert: EmiliaRomagnaAlertSummary? = null,
     val nearestSnowStation: NearestSnowStation? = null,
@@ -339,6 +376,8 @@ data class ExcursionReport(
     val selectedDateIso: String? = null,
     val departureHour: Int = 8,
     val paceMultiplier: Double = 1.0,
+    val customAvgSpeedKmh: Double? = null,
+    val stageSummaries: List<StageEvaluationSummary> = emptyList(),
     val dayOutlooks: List<DayOutlookSummary> = emptyList(),
     val selectedDayForecast: ExcursionTomorrowForecast? = null,
     val gpxEvaluations: List<GpxPointEvaluation> = emptyList(),

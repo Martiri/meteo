@@ -90,6 +90,7 @@ jobs:
           APK_VERSIONED="Meteo-v${VERSION}.apk"
           APK_LATEST="meteo-latest.apk"
           NOTES="### Meteo ${TAG} (Android 9–16)
+          - Escursioni GPX v2.3.0: inserimento manuale velocità media stimata (km/h, pesata su D+/D- con durata esatta) e pianificatore dedicato multi-giorno a tappe (divisione libera per km o waypoint/rifugi, assegnazione dei 7 giorni, ora di partenza e velocità per singola tappa salvate con il percorso).
           - Home high-res: consenso 7 modelli (ICON-2I, ICON-CH1, ICON-D2, AROME, ICON-EU, ECMWF, GFS), badge affidabilità/spread, stazione live ARPAE ER, sparkline oraria, barre range 10gg, scala UV e vento 80m.
           - Escursioni dual mode: ricerca libera **Luogo / Cima** (4 fasce orarie con dettaglio orario) e **Percorso GPX** continuo con altimetria interattiva a cursore, punti critici meteo, zero termico/quota neve e pin utente opzionali.
           - 10 sport (+ Ferrata/Arrampicata, Bici/Gravel) e 5 nuovi indici esperti interattivi con scheda \`ⓘ\`: fango/guadi 72h, rigelo/verglas, finestra luce/tramonto, calore Thom/UV e spread multi-modello.

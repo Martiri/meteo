@@ -33,6 +33,7 @@ import it.franco.meteo.domain.excursion.GpxProfileEngine
 import it.franco.meteo.domain.excursion.GpxSummary
 import it.franco.meteo.domain.excursion.MountainDailyMeta
 import it.franco.meteo.domain.excursion.MountainHourlyConsensus
+import it.franco.meteo.domain.excursion.MultiDayProfileConfig
 import it.franco.meteo.domain.excursion.NearestSnowStation
 import it.franco.meteo.domain.excursion.SavedExcursionRoute
 import it.franco.meteo.domain.model.CurrentWeather
@@ -89,7 +90,12 @@ class WeatherRepository(context: Context) {
         savedRouteDao.observeAll().map { list ->
             list.mapNotNull { entity ->
                 runCatching {
-                    val track = gson.fromJson(entity.routeJson, GpxSummary::class.java)
+                    val rawTrack = gson.fromJson(entity.routeJson, GpxSummary::class.java)
+                    val track = rawTrack.copy(
+                        profilePoints = runCatching { rawTrack.profilePoints.toList() }.getOrDefault(emptyList()),
+                        waypoints = runCatching { rawTrack.waypoints.toList() }.getOrDefault(emptyList()),
+                        stages = runCatching { rawTrack.stages.toList() }.getOrDefault(emptyList())
+                    )
                     val act = runCatching { ExcursionActivity.valueOf(entity.activityName) }
                         .getOrDefault(ExcursionActivity.TREKKING)
                     SavedExcursionRoute(
@@ -280,7 +286,8 @@ class WeatherRepository(context: Context) {
         activity: ExcursionActivity,
         selectedDateIso: String? = null,
         departureHour: Int = 8,
-        paceMultiplier: Double = 1.0
+        paceMultiplier: Double = 1.0,
+        customAvgSpeedKmh: Double? = null
     ): ExcursionReport {
         val anchorDateIso = raw.primaryHourly
             .firstOrNull { it.epochMs >= raw.fetchedAtEpochMs - 3_600_000L }
@@ -289,11 +296,30 @@ class WeatherRepository(context: Context) {
             ?: LocalDate.now().toString()
         val effectiveDateIso = selectedDateIso ?: anchorDateIso
         val profilePts = target.gpxTrack?.profilePoints.orEmpty()
+        val stages = target.gpxTrack?.stages.orEmpty()
         val (_, past72hMm) = ExcursionConsensusEngine.computePastRainMm(raw.primaryHourly, anchorDateIso)
         val sunsetMin = ExcursionExtendedRiskCalculators.parseIsoTimeToMinutes(raw.dailyMetaByDate[effectiveDateIso]?.sunsetIso)
 
-        val (gpxEvals, gpxCriticals) = if (profilePts.size >= 2 && raw.anchorSeries.isNotEmpty()) {
-            GpxProfileEngine.evaluateContinuousProfile(
+        val multiDayResult = if (profilePts.size >= 2 && raw.anchorSeries.isNotEmpty() && stages.isNotEmpty()) {
+            GpxProfileEngine.evaluateMultiDayProfile(
+                MultiDayProfileConfig(
+                    points = profilePts,
+                    stages = stages,
+                    anchors = raw.anchorSeries,
+                    dailyMetaByDate = raw.dailyMetaByDate,
+                    paceMultiplier = paceMultiplier,
+                    globalCustomAvgSpeedKmh = customAvgSpeedKmh,
+                    activity = activity,
+                    pastRain72hMm = past72hMm
+                )
+            )
+        } else {
+            null
+        }
+
+        val (gpxEvals, gpxCriticals) = when {
+            multiDayResult != null -> multiDayResult.evaluations to multiDayResult.criticalPoints
+            profilePts.size >= 2 && raw.anchorSeries.isNotEmpty() -> GpxProfileEngine.evaluateContinuousProfile(
                 points = profilePts,
                 anchors = raw.anchorSeries,
                 targetDateIso = effectiveDateIso,
@@ -301,21 +327,24 @@ class WeatherRepository(context: Context) {
                 paceMultiplier = paceMultiplier,
                 activity = activity,
                 pastRain72hMm = past72hMm,
-                sunsetMinutesFromMidnight = sunsetMin
+                sunsetMinutesFromMidnight = sunsetMin,
+                customAvgSpeedKmh = customAvgSpeedKmh
             )
-        } else {
-            emptyList<it.franco.meteo.domain.excursion.GpxPointEvaluation>() to emptyList()
+            else -> emptyList<it.franco.meteo.domain.excursion.GpxPointEvaluation>() to emptyList()
         }
-        val durationMin = if (profilePts.size >= 2) {
-            GpxProfileEngine.estimateDurationMin(profilePts, activity, paceMultiplier)
-        } else {
-            0
+        val durationMin = when {
+            multiDayResult != null -> multiDayResult.totalDurationMin
+            profilePts.size >= 2 -> GpxProfileEngine.estimateDurationMin(profilePts, activity, paceMultiplier, customAvgSpeedKmh)
+            else -> 0
         }
 
         val ctx = ExcursionAnalysisContext(
             selectedDateIso = effectiveDateIso,
             departureHour = departureHour,
             paceMultiplier = paceMultiplier,
+            customAvgSpeedKmh = customAvgSpeedKmh,
+            stages = stages,
+            stageSummaries = multiDayResult?.stageSummaries.orEmpty(),
             dailyMetaByDate = raw.dailyMetaByDate,
             regionalAlert = raw.regionalAlert,
             nearestSnowStation = raw.nearestSnowStation,

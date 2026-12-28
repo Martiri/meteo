@@ -17,11 +17,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,12 +43,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.franco.meteo.domain.excursion.ExcursionExtendedRiskCalculators
 import it.franco.meteo.domain.excursion.GpxCriticalPoint
 import it.franco.meteo.domain.excursion.GpxPointEvaluation
 import it.franco.meteo.domain.excursion.GpxProfileEngine
+import it.franco.meteo.domain.excursion.StageEvaluationSummary
 import it.franco.meteo.domain.model.RiskLevel
 import it.franco.meteo.ui.theme.LocalMeteoPalette
 import it.franco.meteo.ui.theme.MeteoTypography
@@ -62,7 +70,8 @@ fun GpxElevationScrubberCard(
     criticalPoints: List<GpxCriticalPoint>,
     pinsCount: Int,
     onOpenPins: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stageSummaries: List<StageEvaluationSummary> = emptyList()
 ) {
     if (evaluations.size < 2) return
     val palette = LocalMeteoPalette.current
@@ -111,6 +120,7 @@ fun GpxElevationScrubberCard(
         GpxElevationCanvas(
             evaluations = evaluations,
             criticalPoints = criticalPoints,
+            stageSummaries = stageSummaries,
             cursorIdx = safeIdx,
             onCursorChange = { newIdx -> cursorIdx = newIdx.coerceIn(0, evaluations.lastIndex) }
         )
@@ -187,6 +197,11 @@ private fun CursorInspectorHud(evaluation: GpxPointEvaluation) {
                     color = palette.textMuted
                 )
             }
+            val stagePrefix = if (evaluation.stageIndex != null) {
+                "T${evaluation.stageIndex + 1} · ${evaluation.dateIso.takeLast(5)} · "
+            } else {
+                ""
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -194,7 +209,7 @@ private fun CursorInspectorHud(evaluation: GpxPointEvaluation) {
                     .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = "${evaluation.etaLabel} · ${evaluation.level.labelIt}",
+                    text = "$stagePrefix${evaluation.etaLabel} · ${evaluation.level.labelIt}",
                     style = MeteoTypography.tabularCaption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                     color = rColor
                 )
@@ -220,6 +235,7 @@ private fun CursorInspectorHud(evaluation: GpxPointEvaluation) {
 private fun GpxElevationCanvas(
     evaluations: List<GpxPointEvaluation>,
     criticalPoints: List<GpxCriticalPoint>,
+    stageSummaries: List<StageEvaluationSummary>,
     cursorIdx: Int,
     onCursorChange: (Int) -> Unit
 ) {
@@ -289,6 +305,19 @@ private fun GpxElevationCanvas(
             )
         }
 
+        if (stageSummaries.size > 1) {
+            stageSummaries.dropLast(1).forEach { summary ->
+                val sx = xOf(summary.stage.endKm)
+                drawLine(
+                    color = palette.accent.copy(alpha = 0.7f),
+                    start = Offset(sx, 0f),
+                    end = Offset(sx, size.height),
+                    strokeWidth = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+                )
+            }
+        }
+
         for (i in 1 until evaluations.size) {
             val prev = evaluations[i - 1]
             val curr = evaluations[i]
@@ -333,7 +362,11 @@ fun DepartureAndDaylightCard(
     sunsetIso: String?,
     onDepartureChange: (Int) -> Unit,
     onPaceChange: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customAvgSpeedKmh: Double? = null,
+    autoEffectiveSpeedKmh: Double = 3.5,
+    isMultiDay: Boolean = false,
+    onCustomAvgSpeedChange: (Double?) -> Unit = {}
 ) {
     val palette = LocalMeteoPalette.current
     val sunsetMin = ExcursionExtendedRiskCalculators.parseIsoTimeToMinutes(sunsetIso)
@@ -346,6 +379,10 @@ fun DepartureAndDaylightCard(
         marginMin < 45 -> palette.warning
         else -> palette.success
     }
+    var useManualSpeed by remember(customAvgSpeedKmh != null) { mutableStateOf(customAvgSpeedKmh != null) }
+    var speedText by remember(customAvgSpeedKmh) {
+        mutableStateOf(String.format(Locale.US, "%.1f", customAvgSpeedKmh ?: autoEffectiveSpeedKmh))
+    }
 
     Column(
         modifier = modifier
@@ -354,51 +391,144 @@ fun DepartureAndDaylightCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(text = "Partenza e passo", color = palette.textMuted, fontSize = 11.sp)
-        GlassSegmentedControl(
-            options = listOf(6 to "06:00", 8 to "08:00", 10 to "10:00", 12 to "12:00"),
-            selected = departureHour,
-            onSelect = onDepartureChange
+        if (!isMultiDay) {
+            Text(text = "Partenza", color = palette.textMuted, fontSize = 11.sp)
+            GlassSegmentedControl(
+                options = listOf(6 to "06:00", 8 to "08:00", 10 to "10:00", 12 to "12:00"),
+                selected = departureHour,
+                onSelect = onDepartureChange
+            )
+        }
+
+        Text(
+            text = if (isMultiDay) "Velocità media globale (ereditata dalle tappe)" else "Velocità media stimata",
+            color = palette.textMuted,
+            fontSize = 11.sp
         )
         GlassSegmentedControl(
-            options = listOf(0.8 to "Veloce", 1.0 to "Standard", 1.25 to "Calmo"),
-            selected = listOf(0.8, 1.0, 1.25).minByOrNull { kotlin.math.abs(it - paceMultiplier) } ?: 1.0,
-            onSelect = onPaceChange
+            options = listOf(false to "Auto", true to "Manuale km/h"),
+            selected = useManualSpeed,
+            onSelect = { manual ->
+                useManualSpeed = manual
+                if (manual) {
+                    val parsed = speedText.replace(",", ".").toDoubleOrNull()?.coerceIn(0.5, 60.0) ?: autoEffectiveSpeedKmh
+                    speedText = String.format(Locale.US, "%.1f", parsed)
+                    onCustomAvgSpeedChange(parsed)
+                } else {
+                    onCustomAvgSpeedChange(null)
+                }
+            }
         )
 
-        val endLabel = GpxProfileEngine.formatMinutes(endMin)
-        val sunLabel = sunsetMin?.let { GpxProfileEngine.formatMinutes(it) } ?: "N/D"
-        val marginText = when {
-            marginMin == null -> "Durata ${estimatedDurationMin / 60}h ${(estimatedDurationMin % 60).toString().padStart(2, '0')}m"
-            marginMin < 0 -> "Buio ($marginMin min)"
-            else -> "Margine +$marginMin min"
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (!useManualSpeed) {
+            GlassSegmentedControl(
+                options = listOf(0.8 to "Veloce", 1.0 to "Standard", 1.25 to "Calmo"),
+                selected = listOf(0.8, 1.0, 1.25).minByOrNull { kotlin.math.abs(it - paceMultiplier) } ?: 1.0,
+                onSelect = onPaceChange
+            )
             Text(
-                text = "Fine: $endLabel · Tramonto $sunLabel",
+                text = "Media stimata: ${String.format(Locale.US, "%.1f", autoEffectiveSpeedKmh)} km/h (pesata D+/D-)",
                 style = MeteoTypography.tabularCaption,
+                color = palette.textMuted
+            )
+        } else {
+            ManualSpeedStepperRow(
+                speedText = speedText,
+                onSpeedTextChange = { next ->
+                    speedText = next
+                    val parsed = next.replace(",", ".").toDoubleOrNull()
+                    if (parsed != null && parsed in 0.5..60.0) onCustomAvgSpeedChange(parsed)
+                },
+                onStep = { delta ->
+                    val curr = speedText.replace(",", ".").toDoubleOrNull() ?: autoEffectiveSpeedKmh
+                    val next = ((curr + delta) * 10.0).roundToInt() / 10.0
+                    val clamped = next.coerceIn(0.5, 60.0)
+                    speedText = String.format(Locale.US, "%.1f", clamped)
+                    onCustomAvgSpeedChange(clamped)
+                }
+            )
+            Text(
+                text = "Pesata su salite e discese · Durata totale = km / media",
+                color = palette.textMuted,
+                fontSize = 11.sp
+            )
+        }
+
+        if (isMultiDay) {
+            Text(
+                text = "Durata totale stimata: ${estimatedDurationMin / 60}h ${(estimatedDurationMin % 60).toString().padStart(2, '0')}m",
+                style = MeteoTypography.tabularCaption.copy(fontWeight = FontWeight.SemiBold),
                 color = palette.textPrimary
             )
-            Text(text = marginText, style = MeteoTypography.tabularCaption.copy(fontWeight = FontWeight.SemiBold), color = barColor)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(palette.bgSurfaceLow)
-        ) {
-            val totalSpan = ((sunsetMin ?: 1080) + 90 - 360).coerceAtLeast(1).toFloat()
-            val startFrac = ((startMin - 360) / totalSpan).coerceIn(0f, 0.9f)
-            val widthFrac = ((endMin - startMin) / totalSpan).coerceIn(0.05f, 1f - startFrac)
+        } else {
+            val endLabel = GpxProfileEngine.formatMinutes(endMin)
+            val sunLabel = sunsetMin?.let { GpxProfileEngine.formatMinutes(it) } ?: "N/D"
+            val marginText = when {
+                marginMin == null -> "Durata ${estimatedDurationMin / 60}h ${(estimatedDurationMin % 60).toString().padStart(2, '0')}m"
+                marginMin < 0 -> "Buio ($marginMin min)"
+                else -> "Margine +$marginMin min"
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = "Fine: $endLabel · Tramonto $sunLabel",
+                    style = MeteoTypography.tabularCaption,
+                    color = palette.textPrimary
+                )
+                Text(text = marginText, style = MeteoTypography.tabularCaption.copy(fontWeight = FontWeight.SemiBold), color = barColor)
+            }
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(startFrac + widthFrac)
-                    .fillMaxHeight()
+                    .fillMaxWidth()
+                    .height(6.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(barColor.copy(alpha = 0.85f))
-            )
+                    .background(palette.bgSurfaceLow)
+            ) {
+                val totalSpan = ((sunsetMin ?: 1080) + 90 - 360).coerceAtLeast(1).toFloat()
+                val startFrac = ((startMin - 360) / totalSpan).coerceIn(0f, 0.9f)
+                val widthFrac = ((endMin - startMin) / totalSpan).coerceIn(0.05f, 1f - startFrac)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(startFrac + widthFrac)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(barColor.copy(alpha = 0.85f))
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun ManualSpeedStepperRow(
+    speedText: String,
+    onSpeedTextChange: (String) -> Unit,
+    onStep: (Double) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        GlassIconButton(
+            icon = Icons.Rounded.Remove,
+            contentDescription = "Riduci velocità 0.5 km/h",
+            onClick = { onStep(-0.5) }
+        )
+        OutlinedTextField(
+            value = speedText,
+            onValueChange = onSpeedTextChange,
+            label = { Text("Velocità media") },
+            suffix = { Text("km/h", style = MeteoTypography.tabularCaption) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle = MeteoTypography.tabularBody.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f)
+        )
+        GlassIconButton(
+            icon = Icons.Rounded.Add,
+            contentDescription = "Aumenta velocità 0.5 km/h",
+            onClick = { onStep(0.5) }
+        )
     }
 }
 

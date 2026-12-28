@@ -79,8 +79,10 @@ import it.franco.meteo.domain.excursion.ExcursionTimeBandForecast
 import it.franco.meteo.domain.excursion.ExcursionTomorrowForecast
 import it.franco.meteo.domain.excursion.ExpertScaleId
 import it.franco.meteo.domain.excursion.ExpertScalesCatalog
+import it.franco.meteo.domain.excursion.GpxProfileEngine
 import it.franco.meteo.domain.excursion.RoutePin
 import it.franco.meteo.domain.excursion.RoutePresetsCatalog
+import it.franco.meteo.domain.excursion.RouteStage
 import it.franco.meteo.domain.excursion.SavedExcursionRoute
 import it.franco.meteo.domain.model.RiskLevel
 import it.franco.meteo.domain.model.SavedLocation
@@ -96,6 +98,8 @@ import it.franco.meteo.ui.components.GlassTier
 import it.franco.meteo.ui.components.GpxElevationScrubberCard
 import it.franco.meteo.ui.components.solidGlassSurface
 import it.franco.meteo.ui.components.MeteomontStationCard
+import it.franco.meteo.ui.components.MultiDayPlannerSheet
+import it.franco.meteo.ui.components.MultiDaySummaryCard
 import it.franco.meteo.ui.components.PresetsAndSavedRoutesBar
 import it.franco.meteo.ui.components.RegionalAlertsCard
 import it.franco.meteo.ui.components.SevenDayOutlookStrip
@@ -123,7 +127,8 @@ data class ExcursionUiState(
     val savedRoutes: List<SavedExcursionRoute>,
     val selectedDateIso: String?,
     val departureHour: Int,
-    val paceMultiplier: Double
+    val paceMultiplier: Double,
+    val customAvgSpeedKmh: Double? = null
 )
 
 data class ExcursionActions(
@@ -141,6 +146,9 @@ data class ExcursionActions(
     val onSelectDate: (String) -> Unit,
     val onDepartureChange: (Int) -> Unit,
     val onPaceChange: (Double) -> Unit,
+    val onCustomAvgSpeedChange: (Double?) -> Unit = {},
+    val onUpdateStages: (List<RouteStage>) -> Unit = {},
+    val onClearStages: () -> Unit = {},
     val onImportGpx: (String, String) -> Unit,
     val onRefresh: () -> Unit
 )
@@ -160,6 +168,7 @@ fun ExcursionsScreen(
     var activeScaleModal by remember { mutableStateOf<ActiveScaleModal?>(null) }
     var showSearchSheet by remember { mutableStateOf(false) }
     var showPinsSheet by remember { mutableStateOf(false) }
+    var showMultiDaySheet by remember { mutableStateOf(false) }
     var selectedBandDetail by remember { mutableStateOf<Pair<String, ExcursionTimeBandForecast>?>(null) }
 
     val gpxLauncher = rememberLauncherForActivityResult(
@@ -256,7 +265,8 @@ fun ExcursionsScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         selectedBandDetail = label to band
                     },
-                    onOpenPins = { showPinsSheet = true }
+                    onOpenPins = { showPinsSheet = true },
+                    onOpenMultiDay = { showMultiDaySheet = true }
                 )
             }
         }
@@ -269,13 +279,15 @@ fun ExcursionsScreen(
             activeScaleModal = activeScaleModal,
             selectedBandDetail = selectedBandDetail,
             showPinsSheet = showPinsSheet,
-            showSearchSheet = showSearchSheet
+            showSearchSheet = showSearchSheet,
+            showMultiDaySheet = showMultiDaySheet
         ),
         onUpdateModal = { next ->
             activeScaleModal = next.activeScaleModal
             selectedBandDetail = next.selectedBandDetail
             showPinsSheet = next.showPinsSheet
             showSearchSheet = next.showSearchSheet
+            showMultiDaySheet = next.showMultiDaySheet
         }
     )
 }
@@ -284,7 +296,8 @@ private data class ExcursionModalState(
     val activeScaleModal: ActiveScaleModal? = null,
     val selectedBandDetail: Pair<String, ExcursionTimeBandForecast>? = null,
     val showPinsSheet: Boolean = false,
-    val showSearchSheet: Boolean = false
+    val showSearchSheet: Boolean = false,
+    val showMultiDaySheet: Boolean = false
 )
 
 private fun LazyListScope.excursionReportItems(
@@ -293,7 +306,8 @@ private fun LazyListScope.excursionReportItems(
     actions: ExcursionActions,
     onOpenScale: (ActiveScaleModal) -> Unit,
     onSelectBand: (String, ExcursionTimeBandForecast) -> Unit,
-    onOpenPins: () -> Unit
+    onOpenPins: () -> Unit,
+    onOpenMultiDay: () -> Unit
 ) {
     if (report.dayOutlooks.isNotEmpty()) {
         item(key = "seven_day_strip") {
@@ -321,17 +335,34 @@ private fun LazyListScope.excursionReportItems(
                 evaluations = report.gpxEvaluations,
                 criticalPoints = report.gpxCriticalPoints,
                 pinsCount = report.target.gpxTrack?.waypoints?.size ?: 0,
-                onOpenPins = onOpenPins
+                onOpenPins = onOpenPins,
+                stageSummaries = report.stageSummaries
+            )
+        }
+        item(key = "multiday_summary") {
+            MultiDaySummaryCard(
+                stageSummaries = report.stageSummaries,
+                totalDistanceKm = report.target.gpxTrack?.distanceKm ?: 0.0,
+                onOpenPlanner = onOpenMultiDay
             )
         }
         item(key = "departure_daylight") {
+            val autoSpeed = GpxProfileEngine.defaultEffectiveAvgSpeedKmh(
+                points = report.target.gpxTrack?.profilePoints.orEmpty(),
+                activity = uiState.activity,
+                paceMultiplier = uiState.paceMultiplier
+            )
             DepartureAndDaylightCard(
                 departureHour = uiState.departureHour,
                 paceMultiplier = uiState.paceMultiplier,
                 estimatedDurationMin = report.estimatedDurationMin,
                 sunsetIso = report.sunsetIso,
                 onDepartureChange = actions.onDepartureChange,
-                onPaceChange = actions.onPaceChange
+                onPaceChange = actions.onPaceChange,
+                customAvgSpeedKmh = uiState.customAvgSpeedKmh,
+                autoEffectiveSpeedKmh = autoSpeed,
+                isMultiDay = report.stageSummaries.isNotEmpty(),
+                onCustomAvgSpeedChange = actions.onCustomAvgSpeedChange
             )
         }
     }
@@ -397,6 +428,18 @@ private fun ExcursionsModals(
             peakElevationM = (report?.target ?: target)?.peakElevationM ?: 0,
             band = band,
             onDismiss = { onUpdateModal(modalState.copy(selectedBandDetail = null)) }
+        )
+    }
+    if (modalState.showMultiDaySheet && target?.gpxTrack != null && report != null) {
+        MultiDayPlannerSheet(
+            gpxTrack = target.gpxTrack,
+            activity = uiState.activity,
+            dayOutlooks = report.dayOutlooks,
+            globalCustomAvgSpeedKmh = uiState.customAvgSpeedKmh,
+            paceMultiplier = uiState.paceMultiplier,
+            onApplyStages = actions.onUpdateStages,
+            onClearStages = actions.onClearStages,
+            onDismiss = { onUpdateModal(modalState.copy(showMultiDaySheet = false)) }
         )
     }
     if (modalState.showPinsSheet && target?.gpxTrack != null) {

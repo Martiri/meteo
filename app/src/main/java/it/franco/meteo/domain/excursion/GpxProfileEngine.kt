@@ -11,6 +11,24 @@ data class AnchorForecastSeries(
     val hourly: List<MountainHourlyConsensus>
 )
 
+data class MultiDayProfileResult(
+    val evaluations: List<GpxPointEvaluation>,
+    val criticalPoints: List<GpxCriticalPoint>,
+    val stageSummaries: List<StageEvaluationSummary>,
+    val totalDurationMin: Int
+)
+
+data class MultiDayProfileConfig(
+    val points: List<GpxPoint>,
+    val stages: List<RouteStage>,
+    val anchors: List<AnchorForecastSeries>,
+    val dailyMetaByDate: Map<String, MountainDailyMeta>,
+    val paceMultiplier: Double,
+    val globalCustomAvgSpeedKmh: Double?,
+    val activity: ExcursionActivity,
+    val pastRain72hMm: Double
+)
+
 object GpxProfileEngine {
 
     private const val LAPSE_RATE_C_PER_100M = -0.65
@@ -45,12 +63,12 @@ object GpxProfileEngine {
     fun computeCumulativeOffsetsMin(
         points: List<GpxPoint>,
         activity: ExcursionActivity,
-        paceMultiplier: Double = 1.0
+        paceMultiplier: Double = 1.0,
+        customAvgSpeedKmh: Double? = null
     ): List<Double> {
         if (points.isEmpty()) return emptyList()
         val (kmh, gainPerHour, dropPerHour) = sportSpeedParams(activity)
-        val safePace = paceMultiplier.coerceIn(0.6, 1.8)
-        val offsets = mutableListOf(0.0)
+        val rawOffsets = mutableListOf(0.0)
         var acc = 0.0
         for (i in 1 until points.size) {
             val prev = points[i - 1]
@@ -58,17 +76,41 @@ object GpxProfileEngine {
             val dd = max(0.0, curr.distanceKm - prev.distanceKm)
             val de = max(0, curr.elevationM - prev.elevationM)
             val drop = max(0, prev.elevationM - curr.elevationM)
-            acc += ((dd / kmh) * 60.0 + (de / gainPerHour) * 60.0 + (drop / dropPerHour) * 15.0) * safePace
-            offsets.add(acc)
+            acc += (dd / kmh) * 60.0 + (de / gainPerHour) * 60.0 + (drop / dropPerHour) * 15.0
+            rawOffsets.add(acc)
         }
-        return offsets
+        val rawTotalMin = rawOffsets.last()
+        val totalDistKm = max(0.0, points.last().distanceKm - points.first().distanceKm)
+        return if (customAvgSpeedKmh != null && customAvgSpeedKmh > 0.0 && rawTotalMin > 0.0 && totalDistKm > 0.0) {
+            val safeSpeed = customAvgSpeedKmh.coerceIn(0.5, 60.0)
+            val targetTotalMin = (totalDistKm / safeSpeed) * 60.0
+            val factor = targetTotalMin / rawTotalMin
+            rawOffsets.map { it * factor }
+        } else {
+            val safePace = paceMultiplier.coerceIn(0.6, 1.8)
+            rawOffsets.map { it * safePace }
+        }
+    }
+
+    fun defaultEffectiveAvgSpeedKmh(
+        points: List<GpxPoint>,
+        activity: ExcursionActivity,
+        paceMultiplier: Double = 1.0
+    ): Double {
+        val fallback = sportSpeedParams(activity).first / paceMultiplier.coerceIn(0.6, 1.8)
+        if (points.size < 2) return fallback
+        val totalDistKm = max(0.0, points.last().distanceKm - points.first().distanceKm)
+        val durationMin = estimateDurationMin(points, activity, paceMultiplier, customAvgSpeedKmh = null)
+        if (totalDistKm <= 0.0 || durationMin <= 0) return fallback
+        return (totalDistKm / (durationMin / 60.0)).coerceIn(0.5, 60.0)
     }
 
     fun estimateDurationMin(
         points: List<GpxPoint>,
         activity: ExcursionActivity,
-        paceMultiplier: Double = 1.0
-    ): Int = computeCumulativeOffsetsMin(points, activity, paceMultiplier).lastOrNull()?.roundToInt() ?: 0
+        paceMultiplier: Double = 1.0,
+        customAvgSpeedKmh: Double? = null
+    ): Int = computeCumulativeOffsetsMin(points, activity, paceMultiplier, customAvgSpeedKmh).lastOrNull()?.roundToInt() ?: 0
 
     fun evaluateContinuousProfile(
         points: List<GpxPoint>,
@@ -78,10 +120,11 @@ object GpxProfileEngine {
         paceMultiplier: Double,
         activity: ExcursionActivity,
         pastRain72hMm: Double,
-        sunsetMinutesFromMidnight: Int?
+        sunsetMinutesFromMidnight: Int?,
+        customAvgSpeedKmh: Double? = null
     ): Pair<List<GpxPointEvaluation>, List<GpxCriticalPoint>> {
         if (points.isEmpty() || anchors.isEmpty()) return emptyList<GpxPointEvaluation>() to emptyList()
-        val offsets = computeCumulativeOffsetsMin(points, activity, paceMultiplier)
+        val offsets = computeCumulativeOffsetsMin(points, activity, paceMultiplier, customAvgSpeedKmh)
         val sortedAnchors = anchors.sortedBy { it.anchor.distanceKm }
 
         val evaluations = points.mapIndexed { idx, pt ->
@@ -90,11 +133,85 @@ object GpxProfileEngine {
             val bracket = findBracketAnchors(sortedAnchors, pt.distanceKm)
             val hLeft = pickHourForDate(bracket.left.hourly, targetDateIso, targetHour)
             val hRight = pickHourForDate(bracket.right.hourly, targetDateIso, targetHour)
-            val ctx = PointEvalContext(idx, pt, etaMin, bracket, hLeft, hRight, activity, pastRain72hMm, sunsetMinutesFromMidnight)
+            val ctx = PointEvalContext(
+                idx = idx,
+                pt = pt,
+                etaMin = etaMin,
+                bracket = bracket,
+                hLeft = hLeft,
+                hRight = hRight,
+                activity = activity,
+                pastRain72hMm = pastRain72hMm,
+                sunsetMin = sunsetMinutesFromMidnight,
+                dateIso = targetDateIso,
+                stageIndex = null
+            )
             evaluatePoint(ctx)
         }
         val criticals = findCriticalPoints(evaluations, points.last().distanceKm, sunsetMinutesFromMidnight)
         return evaluations to criticals
+    }
+
+    fun evaluateMultiDayProfile(config: MultiDayProfileConfig): MultiDayProfileResult {
+        val points = config.points
+        val sortedStages = config.stages.sortedBy { it.startKm }
+        if (points.isEmpty() || sortedStages.isEmpty() || config.anchors.isEmpty()) {
+            return MultiDayProfileResult(emptyList(), emptyList(), emptyList(), 0)
+        }
+        val sortedAnchors = config.anchors.sortedBy { it.anchor.distanceKm }
+        val pointStageMap = points.indices.groupBy { idx ->
+            val d = points[idx].distanceKm
+            sortedStages.indexOfFirst { d <= it.endKm + 1e-3 }.takeIf { it >= 0 } ?: sortedStages.lastIndex
+        }
+
+        val allEvals = ArrayList<GpxPointEvaluation>(points.size)
+        val stageSummaries = ArrayList<StageEvaluationSummary>(sortedStages.size)
+        var totalDurationMin = 0
+
+        sortedStages.forEachIndexed { stageIdx, stage ->
+            val indices = pointStageMap[stageIdx].orEmpty()
+            val stagePts = indices.map { points[it] }
+            val sunsetMin = ExcursionExtendedRiskCalculators.parseIsoTimeToMinutes(
+                config.dailyMetaByDate[stage.dateIso]?.sunsetIso
+            )
+            val stageSpeed = stage.customAvgSpeedKmh ?: config.globalCustomAvgSpeedKmh
+            val stageOffsets = computeCumulativeOffsetsMin(
+                points = stagePts,
+                activity = config.activity,
+                paceMultiplier = config.paceMultiplier,
+                customAvgSpeedKmh = stageSpeed
+            )
+            val stageEvals = indices.mapIndexed { localIdx, globalIdx ->
+                val pt = points[globalIdx]
+                val etaMin = (stage.departureHour * 60) + stageOffsets[localIdx].roundToInt()
+                val targetHour = (etaMin / 60).coerceIn(0, 23)
+                val bracket = findBracketAnchors(sortedAnchors, pt.distanceKm)
+                val hLeft = pickHourForDate(bracket.left.hourly, stage.dateIso, targetHour)
+                val hRight = pickHourForDate(bracket.right.hourly, stage.dateIso, targetHour)
+                val ctx = PointEvalContext(
+                    idx = globalIdx,
+                    pt = pt,
+                    etaMin = etaMin,
+                    bracket = bracket,
+                    hLeft = hLeft,
+                    hRight = hRight,
+                    activity = config.activity,
+                    pastRain72hMm = config.pastRain72hMm,
+                    sunsetMin = sunsetMin,
+                    dateIso = stage.dateIso,
+                    stageIndex = stageIdx
+                )
+                evaluatePoint(ctx)
+            }
+            allEvals.addAll(stageEvals)
+            val durationMin = stageOffsets.lastOrNull()?.roundToInt() ?: 0
+            totalDurationMin += durationMin
+            stageSummaries.add(buildStageSummary(stage, stageIdx, stagePts, stageEvals, durationMin, sunsetMin))
+        }
+
+        val orderedEvals = allEvals.sortedBy { it.index }
+        val criticals = findCriticalPoints(orderedEvals, points.last().distanceKm, sunsetMin = null)
+        return MultiDayProfileResult(orderedEvals, criticals, stageSummaries, totalDurationMin)
     }
 
     fun formatMinutes(totalMin: Int): String {
@@ -120,7 +237,9 @@ private data class PointEvalContext(
     val hRight: MountainHourlyConsensus?,
     val activity: ExcursionActivity,
     val pastRain72hMm: Double,
-    val sunsetMin: Int?
+    val sunsetMin: Int?,
+    val dateIso: String = "",
+    val stageIndex: Int? = null
 )
 
 private data class PointRiskInput(
@@ -195,7 +314,52 @@ private fun evaluatePoint(ctx: PointEvalContext): GpxPointEvaluation {
         visibilityM = visM,
         capeJkg = cape,
         level = level,
-        reason = reason
+        reason = reason,
+        dateIso = ctx.dateIso,
+        stageIndex = ctx.stageIndex
+    )
+}
+
+private fun buildStageSummary(
+    stage: RouteStage,
+    stageIndex: Int,
+    stagePts: List<GpxPoint>,
+    stageEvals: List<GpxPointEvaluation>,
+    durationMin: Int,
+    sunsetMin: Int?
+): StageEvaluationSummary {
+    var gain = 0
+    var loss = 0
+    for (i in 1 until stagePts.size) {
+        val diff = stagePts[i].elevationM - stagePts[i - 1].elevationM
+        if (diff > 0) gain += diff else loss -= diff
+    }
+    val distKm = (stage.endKm - stage.startKm).coerceAtLeast(0.0)
+    val startMin = stage.departureHour * 60
+    val endMin = startMin + durationMin
+    val worst = stageEvals.maxByOrNull { it.level.priority }
+    val totalPrecip = stageEvals
+        .groupBy { it.dateIso to (it.etaMinutesFromMidnight / 60) }
+        .values
+        .sumOf { slot -> slot.maxOfOrNull { it.precipMm } ?: 0.0 }
+
+    return StageEvaluationSummary(
+        stage = stage,
+        stageIndex = stageIndex,
+        distanceKm = distKm,
+        elevationGainM = gain,
+        elevationLossM = loss,
+        estimatedDurationMin = durationMin,
+        startEtaLabel = GpxProfileEngine.formatMinutes(startMin),
+        endEtaLabel = GpxProfileEngine.formatMinutes(endMin),
+        sunsetLabel = sunsetMin?.let { GpxProfileEngine.formatMinutes(it) },
+        daylightMarginMin = sunsetMin?.minus(endMin),
+        tempMinC = stageEvals.minOfOrNull { it.tempC } ?: 0.0,
+        tempMaxC = stageEvals.maxOfOrNull { it.tempC } ?: 0.0,
+        maxGustKmh = stageEvals.maxOfOrNull { it.gustKmh } ?: 0.0,
+        totalPrecipMm = totalPrecip,
+        overallLevel = worst?.level ?: RiskLevel.LOW,
+        highlightReason = worst?.reason ?: "Condizioni regolari"
     )
 }
 
@@ -294,9 +458,18 @@ private fun findCriticalPoints(
     if (worstVis != null && (worstVis.visibilityM ?: 9999.0) < 1200.0) {
         addIfDistinct(worstVis, "vis", "Vis. ${worstVis.visibilityM?.roundToInt()} m", worstVis.level)
     }
-    val darkPoint = if (sunsetMin != null) evals.firstOrNull { it.etaMinutesFromMidnight >= sunsetMin } else null
-    if (darkPoint != null && sunsetMin != null) {
-        addIfDistinct(darkPoint, "dark", "Buio ${GpxProfileEngine.formatMinutes(sunsetMin)}", RiskLevel.HIGH)
+    val darkPoint = if (sunsetMin != null) {
+        evals.firstOrNull { it.etaMinutesFromMidnight >= sunsetMin }
+    } else {
+        evals.firstOrNull { it.reason.startsWith("Dopo il tramonto") }
+    }
+    if (darkPoint != null) {
+        val label = if (sunsetMin != null) {
+            "Buio ${GpxProfileEngine.formatMinutes(sunsetMin)}"
+        } else {
+            darkPoint.reason.substringBefore(")").replace("Dopo il tramonto (", "Buio ")
+        }
+        addIfDistinct(darkPoint, "dark", label, RiskLevel.HIGH)
     }
     return picks.take(4)
 }

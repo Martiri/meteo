@@ -9,6 +9,7 @@ import it.franco.meteo.domain.excursion.ExcursionTarget
 import it.franco.meteo.domain.excursion.GpxParser
 import it.franco.meteo.domain.excursion.RoutePin
 import it.franco.meteo.domain.excursion.RoutePresetsCatalog
+import it.franco.meteo.domain.excursion.RouteStage
 import it.franco.meteo.domain.excursion.SavedExcursionRoute
 import it.franco.meteo.domain.model.SavedLocation
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,9 @@ class ExcursionController(
 
     private val _paceMultiplier = MutableStateFlow(1.0)
     val paceMultiplier: StateFlow<Double> = _paceMultiplier.asStateFlow()
+
+    private val _customAvgSpeedKmh = MutableStateFlow<Double?>(null)
+    val customAvgSpeedKmh: StateFlow<Double?> = _customAvgSpeedKmh.asStateFlow()
 
     private var cachedRaw: ExcursionRawBundle? = null
     private var lastPlaceTarget: ExcursionTarget? = null
@@ -195,7 +199,26 @@ class ExcursionController(
 
     fun setPaceMultiplier(multiplier: Double) {
         _paceMultiplier.value = multiplier.coerceIn(0.6, 1.6)
+        _customAvgSpeedKmh.value = null
         recomputeFromCache()
+    }
+
+    fun setCustomAvgSpeedKmh(speedKmh: Double?) {
+        _customAvgSpeedKmh.value = speedKmh?.coerceIn(0.5, 60.0)
+        recomputeFromCache()
+    }
+
+    fun updateStages(stages: List<RouteStage>) {
+        val current = _target.value ?: return
+        val track = current.gpxTrack ?: return
+        val updated = current.copy(gpxTrack = track.copy(stages = stages))
+        lastGpxTarget = updated
+        _target.value = updated
+        recomputeFromCache()
+    }
+
+    fun clearStages() {
+        updateStages(emptyList())
     }
 
     fun updateElevation(elevationM: Int) {
@@ -254,7 +277,8 @@ class ExcursionController(
             activity = _activity.value,
             selectedDateIso = _selectedDate.value,
             departureHour = _departureHour.value,
-            paceMultiplier = _paceMultiplier.value
+            paceMultiplier = _paceMultiplier.value,
+            customAvgSpeedKmh = _customAvgSpeedKmh.value
         )
         return true
     }
