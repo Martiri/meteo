@@ -91,11 +91,13 @@ object ExcursionExtendedRiskCalculators {
     fun buildDaylightRisk(
         departureHour: Int,
         estimatedDurationMin: Int,
-        sunsetIso: String?
+        sunsetIso: String?,
+        departureMinutes: Int? = null
     ): RiskItem? {
         if (estimatedDurationMin <= 0) return null
         val sunsetMin = parseIsoTimeToMinutes(sunsetIso) ?: return null
-        val endMin = departureHour * 60 + estimatedDurationMin
+        val startMin = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
+        val endMin = startMin + estimatedDurationMin
         val margin = sunsetMin - endMin
         val level = when {
             margin < 0 -> RiskLevel.HIGH

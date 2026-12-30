@@ -126,7 +126,7 @@ data class ExcursionUiState(
     val searchResults: List<SavedLocation>,
     val savedRoutes: List<SavedExcursionRoute>,
     val selectedDateIso: String?,
-    val departureHour: Int,
+    val departureMinutes: Int,
     val paceMultiplier: Double,
     val customAvgSpeedKmh: Double? = null
 )
@@ -353,7 +353,7 @@ private fun LazyListScope.excursionReportItems(
                 paceMultiplier = uiState.paceMultiplier
             )
             DepartureAndDaylightCard(
-                departureHour = uiState.departureHour,
+                departureMinutes = uiState.departureMinutes,
                 paceMultiplier = uiState.paceMultiplier,
                 estimatedDurationMin = report.estimatedDurationMin,
                 sunsetIso = report.sunsetIso,

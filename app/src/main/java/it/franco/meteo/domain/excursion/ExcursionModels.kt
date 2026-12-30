@@ -48,8 +48,12 @@ data class RouteStage(
     val endKm: Double,
     val dateIso: String,
     val departureHour: Int = 8,
-    val customAvgSpeedKmh: Double? = null
-)
+    val customAvgSpeedKmh: Double? = null,
+    val departureMinutes: Int? = null
+) {
+    val effectiveDepartureMinutes: Int
+        get() = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
+}
 
 @Immutable
 data class StageEvaluationSummary(
@@ -277,6 +281,7 @@ data class DayOutlookSummary(
 data class ExcursionAnalysisContext(
     val selectedDateIso: String? = null,
     val departureHour: Int = 8,
+    val departureMinutes: Int? = null,
     val paceMultiplier: Double = 1.0,
     val customAvgSpeedKmh: Double? = null,
     val stages: List<RouteStage> = emptyList(),
@@ -288,7 +293,10 @@ data class ExcursionAnalysisContext(
     val gpxCriticalPoints: List<GpxCriticalPoint> = emptyList(),
     val estimatedDurationMin: Int = 0,
     val observedStation: ObservedStationReading? = null
-)
+) {
+    val effectiveDepartureMinutes: Int
+        get() = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
+}
 
 @Immutable
 data class SavedExcursionRoute(
@@ -375,6 +383,7 @@ data class ExcursionReport(
     val today: ExcursionTomorrowForecast? = null,
     val selectedDateIso: String? = null,
     val departureHour: Int = 8,
+    val departureMinutes: Int? = null,
     val paceMultiplier: Double = 1.0,
     val customAvgSpeedKmh: Double? = null,
     val stageSummaries: List<StageEvaluationSummary> = emptyList(),
@@ -391,4 +400,7 @@ data class ExcursionReport(
     val regionalAlert: EmiliaRomagnaAlertSummary? = null,
     val nearestSnowStation: NearestSnowStation? = null,
     val observedStation: ObservedStationReading? = null
-)
+) {
+    val effectiveDepartureMinutes: Int
+        get() = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
+}

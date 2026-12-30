@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -356,7 +357,7 @@ private fun GpxElevationCanvas(
 
 @Composable
 fun DepartureAndDaylightCard(
-    departureHour: Int,
+    departureMinutes: Int,
     paceMultiplier: Double,
     estimatedDurationMin: Int,
     sunsetIso: String?,
@@ -370,7 +371,7 @@ fun DepartureAndDaylightCard(
 ) {
     val palette = LocalMeteoPalette.current
     val sunsetMin = ExcursionExtendedRiskCalculators.parseIsoTimeToMinutes(sunsetIso)
-    val startMin = departureHour * 60
+    val startMin = departureMinutes.coerceIn(0, 1439)
     val endMin = startMin + estimatedDurationMin
     val marginMin = sunsetMin?.minus(endMin)
     val barColor = when {
@@ -392,11 +393,9 @@ fun DepartureAndDaylightCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (!isMultiDay) {
-            Text(text = "Partenza", color = palette.textMuted, fontSize = 11.sp)
-            GlassSegmentedControl(
-                options = listOf(6 to "06:00", 8 to "08:00", 10 to "10:00", 12 to "12:00"),
-                selected = departureHour,
-                onSelect = onDepartureChange
+            DepartureTimeSelectorSection(
+                startMin = startMin,
+                onDepartureChange = onDepartureChange
             )
         }
 
@@ -483,8 +482,9 @@ fun DepartureAndDaylightCard(
                     .clip(RoundedCornerShape(999.dp))
                     .background(palette.bgSurfaceLow)
             ) {
-                val totalSpan = ((sunsetMin ?: 1080) + 90 - 360).coerceAtLeast(1).toFloat()
-                val startFrac = ((startMin - 360) / totalSpan).coerceIn(0f, 0.9f)
+                val dayOrigin = minOf(360, startMin)
+                val totalSpan = ((sunsetMin ?: 1080) + 90 - dayOrigin).coerceAtLeast(1).toFloat()
+                val startFrac = ((startMin - dayOrigin) / totalSpan).coerceIn(0f, 0.9f)
                 val widthFrac = ((endMin - startMin) / totalSpan).coerceIn(0.05f, 1f - startFrac)
                 Box(
                     modifier = Modifier
@@ -528,6 +528,96 @@ private fun ManualSpeedStepperRow(
             icon = Icons.Rounded.Add,
             contentDescription = "Aumenta velocità 0.5 km/h",
             onClick = { onStep(0.5) }
+        )
+    }
+}
+
+@Composable
+private fun DepartureTimeSelectorSection(
+    startMin: Int,
+    onDepartureChange: (Int) -> Unit
+) {
+    val palette = LocalMeteoPalette.current
+    val presetMinutes = remember { listOf(360, 480, 600, 720) }
+    var useManualTime by remember { mutableStateOf(startMin !in presetMinutes) }
+
+    Text(text = "Partenza", color = palette.textMuted, fontSize = 11.sp)
+    GlassSegmentedControl(
+        options = listOf(false to "Preset", true to "Manuale HH:mm"),
+        selected = useManualTime,
+        onSelect = { manual ->
+            useManualTime = manual
+            if (!manual) {
+                val nearest = presetMinutes.minByOrNull { kotlin.math.abs(it - startMin) } ?: 480
+                onDepartureChange(nearest)
+            }
+        }
+    )
+    if (!useManualTime) {
+        GlassSegmentedControl(
+            options = listOf(360 to "06:00", 480 to "08:00", 600 to "10:00", 720 to "12:00"),
+            selected = presetMinutes.minByOrNull { kotlin.math.abs(it - startMin) } ?: 480,
+            onSelect = onDepartureChange
+        )
+    } else {
+        ManualTimeStepperRow(
+            departureMinutes = startMin,
+            onDepartureMinutesChange = onDepartureChange
+        )
+        Text(
+            text = "Formato HH:mm (es. 05:30, 14:15) · Step ±15 min",
+            color = palette.textMuted,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+internal fun ManualTimeStepperRow(
+    departureMinutes: Int,
+    onDepartureMinutesChange: (Int) -> Unit
+) {
+    var timeText by remember { mutableStateOf(GpxProfileEngine.formatMinutes(departureMinutes)) }
+    LaunchedEffect(departureMinutes) {
+        if (GpxProfileEngine.parseTimeToMinutes(timeText) != departureMinutes) {
+            timeText = GpxProfileEngine.formatMinutes(departureMinutes)
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        GlassIconButton(
+            icon = Icons.Rounded.Remove,
+            contentDescription = "Anticipa partenza 15 min",
+            onClick = {
+                val next = (departureMinutes - 15).coerceIn(0, 1439)
+                timeText = GpxProfileEngine.formatMinutes(next)
+                onDepartureMinutesChange(next)
+            }
+        )
+        OutlinedTextField(
+            value = timeText,
+            onValueChange = { raw ->
+                val filtered = raw.filter { it.isDigit() || it == ':' || it == '.' }.take(5)
+                timeText = filtered
+                GpxProfileEngine.parseTimeToMinutes(filtered)?.let(onDepartureMinutesChange)
+            },
+            label = { Text("Orario partenza") },
+            placeholder = { Text("07:30") },
+            singleLine = true,
+            textStyle = MeteoTypography.tabularBody.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.weight(1f)
+        )
+        GlassIconButton(
+            icon = Icons.Rounded.Add,
+            contentDescription = "Posticipa partenza 15 min",
+            onClick = {
+                val next = (departureMinutes + 15).coerceIn(0, 1439)
+                timeText = GpxProfileEngine.formatMinutes(next)
+                onDepartureMinutesChange(next)
+            }
         )
     }
 }

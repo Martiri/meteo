@@ -51,8 +51,8 @@ class ExcursionController(
     private val _selectedDate = MutableStateFlow<String?>(null)
     val selectedDate: StateFlow<String?> = _selectedDate.asStateFlow()
 
-    private val _departureHour = MutableStateFlow(8)
-    val departureHour: StateFlow<Int> = _departureHour.asStateFlow()
+    private val _departureMinutes = MutableStateFlow(8 * 60)
+    val departureMinutes: StateFlow<Int> = _departureMinutes.asStateFlow()
 
     private val _paceMultiplier = MutableStateFlow(1.0)
     val paceMultiplier: StateFlow<Double> = _paceMultiplier.asStateFlow()
@@ -192,8 +192,8 @@ class ExcursionController(
         recomputeFromCache()
     }
 
-    fun setDepartureHour(hour: Int) {
-        _departureHour.value = hour.coerceIn(5, 18)
+    fun setDepartureMinutes(minutes: Int) {
+        _departureMinutes.value = minutes.coerceIn(0, 1439)
         recomputeFromCache()
     }
 
@@ -276,9 +276,10 @@ class ExcursionController(
             target = current,
             activity = _activity.value,
             selectedDateIso = _selectedDate.value,
-            departureHour = _departureHour.value,
+            departureHour = _departureMinutes.value / 60,
             paceMultiplier = _paceMultiplier.value,
-            customAvgSpeedKmh = _customAvgSpeedKmh.value
+            customAvgSpeedKmh = _customAvgSpeedKmh.value,
+            departureMinutes = _departureMinutes.value
         )
         return true
     }

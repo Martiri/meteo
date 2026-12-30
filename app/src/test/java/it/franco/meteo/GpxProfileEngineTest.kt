@@ -178,4 +178,71 @@ class GpxProfileEngineTest {
         assertEquals("09:00", result.stageSummaries[1].startEtaLabel)
         assertEquals(RiskLevel.HIGH, result.stageSummaries[1].overallLevel)
     }
+
+    @Test
+    fun parsesCustomDepartureTimesCorrectly() {
+        assertEquals(450, GpxProfileEngine.parseTimeToMinutes("07:30"))
+        assertEquals(450, GpxProfileEngine.parseTimeToMinutes("7:30"))
+        assertEquals(450, GpxProfileEngine.parseTimeToMinutes("07.30"))
+        assertEquals(450, GpxProfileEngine.parseTimeToMinutes("0730"))
+        assertEquals(420, GpxProfileEngine.parseTimeToMinutes("7"))
+        assertEquals(0, GpxProfileEngine.parseTimeToMinutes("00:00"))
+        assertEquals(1439, GpxProfileEngine.parseTimeToMinutes("23:59"))
+        assertEquals(null, GpxProfileEngine.parseTimeToMinutes(""))
+        assertEquals(null, GpxProfileEngine.parseTimeToMinutes("24:00"))
+        assertEquals(null, GpxProfileEngine.parseTimeToMinutes("12:60"))
+        assertEquals(null, GpxProfileEngine.parseTimeToMinutes("abc"))
+    }
+
+    @Test
+    fun customDepartureMinutesPropagatesToContinuousAndMultiDayProfiles() {
+        val points = listOf(
+            GpxPoint(44.10, 10.80, 1200, distanceKm = 0.0),
+            GpxPoint(44.12, 10.82, 1600, distanceKm = 6.0)
+        )
+        val dateIso = "2026-12-28"
+        val hours = (0..23).map { h ->
+            val hh = h.toString().padStart(2, '0')
+            MountainHourlyConsensus(
+                timeIso = "${dateIso}T$hh:00", epochMs = h * 3_600_000L, tempC = 4.0, apparentTempC = 3.0,
+                precipMm = 0.0, rainMm = 0.0, snowfallCm = 0.0, snowDepthM = 0.0,
+                freezingLevelM = 2400.0, freezingLevelMinM = 2300.0, freezingLevelMaxM = 2500.0,
+                snowlineM = 2100, visibilityM = 10000.0, capeJkg = 0.0,
+                windSpeed10mKmh = 12.0, windGusts10mKmh = 18.0, windSpeed80mKmh = 20.0,
+                windDirDeg = 180, humidityPercent = 55, cloudCoverPercent = 25,
+                modelsUsed = listOf("icon_eu")
+            )
+        }
+        val anchors = listOf(AnchorForecastSeries(points.first(), hours), AnchorForecastSeries(points.last(), hours))
+        val (evals, _) = GpxProfileEngine.evaluateContinuousProfile(
+            points = points,
+            anchors = anchors,
+            targetDateIso = dateIso,
+            departureHour = 8,
+            paceMultiplier = 1.0,
+            activity = ExcursionActivity.TREKKING,
+            pastRain72hMm = 0.0,
+            sunsetMinutesFromMidnight = 16 * 60 + 45,
+            departureMinutes = 450
+        )
+        assertEquals(450, evals.first().etaMinutesFromMidnight)
+        assertEquals("07:30", evals.first().etaLabel)
+
+        val customStage = RouteStage("s1", "Tappa 1", 0.0, 6.0, dateIso, departureHour = 8, departureMinutes = 405)
+        val legacyStage = RouteStage("s2", "Tappa 2", 0.0, 6.0, dateIso, departureHour = 9, departureMinutes = null)
+        assertEquals(540, legacyStage.effectiveDepartureMinutes)
+        val multi = GpxProfileEngine.evaluateMultiDayProfile(
+            MultiDayProfileConfig(
+                points = points,
+                stages = listOf(customStage),
+                anchors = anchors,
+                dailyMetaByDate = mapOf(dateIso to MountainDailyMeta(dateIso, sunsetIso = "${dateIso}T16:45")),
+                paceMultiplier = 1.0,
+                globalCustomAvgSpeedKmh = null,
+                activity = ExcursionActivity.TREKKING,
+                pastRain72hMm = 0.0
+            )
+        )
+        assertEquals("06:45", multi.stageSummaries.first().startEtaLabel)
+    }
 }

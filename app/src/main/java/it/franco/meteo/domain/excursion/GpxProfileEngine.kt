@@ -121,14 +121,16 @@ object GpxProfileEngine {
         activity: ExcursionActivity,
         pastRain72hMm: Double,
         sunsetMinutesFromMidnight: Int?,
-        customAvgSpeedKmh: Double? = null
+        customAvgSpeedKmh: Double? = null,
+        departureMinutes: Int? = null
     ): Pair<List<GpxPointEvaluation>, List<GpxCriticalPoint>> {
         if (points.isEmpty() || anchors.isEmpty()) return emptyList<GpxPointEvaluation>() to emptyList()
         val offsets = computeCumulativeOffsetsMin(points, activity, paceMultiplier, customAvgSpeedKmh)
         val sortedAnchors = anchors.sortedBy { it.anchor.distanceKm }
+        val startMin = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
 
         val evaluations = points.mapIndexed { idx, pt ->
-            val etaMin = (departureHour * 60) + offsets[idx].roundToInt()
+            val etaMin = startMin + offsets[idx].roundToInt()
             val targetHour = (etaMin / 60).coerceIn(0, 23)
             val bracket = findBracketAnchors(sortedAnchors, pt.distanceKm)
             val hLeft = pickHourForDate(bracket.left.hourly, targetDateIso, targetHour)
@@ -183,7 +185,7 @@ object GpxProfileEngine {
             )
             val stageEvals = indices.mapIndexed { localIdx, globalIdx ->
                 val pt = points[globalIdx]
-                val etaMin = (stage.departureHour * 60) + stageOffsets[localIdx].roundToInt()
+                val etaMin = stage.effectiveDepartureMinutes + stageOffsets[localIdx].roundToInt()
                 val targetHour = (etaMin / 60).coerceIn(0, 23)
                 val bracket = findBracketAnchors(sortedAnchors, pt.distanceKm)
                 val hLeft = pickHourForDate(bracket.left.hourly, stage.dateIso, targetHour)
@@ -217,6 +219,28 @@ object GpxProfileEngine {
     fun formatMinutes(totalMin: Int): String {
         val m = ((totalMin % 1440) + 1440) % 1440
         return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
+    }
+
+    fun parseTimeToMinutes(raw: String): Int? {
+        val cleaned = raw.trim().replace('.', ':')
+        if (cleaned.isEmpty()) return null
+        val (hour, minute) = when {
+            ':' in cleaned -> {
+                val parts = cleaned.split(':')
+                if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return null
+                val h = parts[0].toIntOrNull() ?: return null
+                val m = parts[1].toIntOrNull() ?: return null
+                h to m
+            }
+            cleaned.length == 4 && cleaned.all { it.isDigit() } -> {
+                cleaned.substring(0, 2).toInt() to cleaned.substring(2, 4).toInt()
+            }
+            cleaned.length in 1..2 && cleaned.all { it.isDigit() } -> {
+                cleaned.toInt() to 0
+            }
+            else -> return null
+        }
+        return if (hour in 0..23 && minute in 0..59) hour * 60 + minute else null
     }
 }
 
@@ -335,7 +359,7 @@ private fun buildStageSummary(
         if (diff > 0) gain += diff else loss -= diff
     }
     val distKm = (stage.endKm - stage.startKm).coerceAtLeast(0.0)
-    val startMin = stage.departureHour * 60
+    val startMin = stage.effectiveDepartureMinutes
     val endMin = startMin + durationMin
     val worst = stageEvals.maxByOrNull { it.level.priority }
     val totalPrecip = stageEvals

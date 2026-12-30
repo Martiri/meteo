@@ -297,7 +297,8 @@ internal fun MultiDayPlannerSheetContent(
                         startKm = 0.0,
                         endKm = roundToTenth(totalKm),
                         dateIso = availableDates.firstOrNull() ?: "2026-12-28",
-                        departureHour = 8
+                        departureHour = 8,
+                        departureMinutes = 8 * 60
                     )
                 )
             }
@@ -424,8 +425,11 @@ internal fun MultiDayPlannerSheetContent(
                         onDateChange = { dateIso ->
                             draftStages = draftStages.toMutableList().apply { set(idx, stage.copy(dateIso = dateIso)) }
                         },
-                        onDepartureChange = { hour ->
-                            draftStages = draftStages.toMutableList().apply { set(idx, stage.copy(departureHour = hour)) }
+                        onDepartureChange = { minutes ->
+                            val safeMin = minutes.coerceIn(0, 1439)
+                            draftStages = draftStages.toMutableList().apply {
+                                set(idx, stage.copy(departureHour = safeMin / 60, departureMinutes = safeMin))
+                            }
                         },
                         onCustomSpeedChange = { speed ->
                             draftStages = draftStages.toMutableList().apply { set(idx, stage.copy(customAvgSpeedKmh = speed)) }
@@ -570,7 +574,10 @@ private fun EditableStageCard(
     val onDelete = actions.onDelete
     val palette = LocalMeteoPalette.current
     val legKm = (stage.endKm - stage.startKm).coerceAtLeast(0.0)
-    val arrivalMin = stage.departureHour * 60 + estDurationMin
+    val startMin = stage.effectiveDepartureMinutes
+    val arrivalMin = startMin + estDurationMin
+    val presetMinutes = remember { listOf(360, 420, 480, 600, 720) }
+    var useManualTime by remember(stage.id) { mutableStateOf(startMin !in presetMinutes) }
 
     Column(
         modifier = Modifier
@@ -670,11 +677,30 @@ private fun EditableStageCard(
             }
         }
 
-        GlassSegmentedControl(
-            options = listOf(6 to "06:00", 7 to "07:00", 8 to "08:00", 10 to "10:00", 12 to "12:00"),
-            selected = listOf(6, 7, 8, 10, 12).minByOrNull { kotlin.math.abs(it - stage.departureHour) } ?: 8,
-            onSelect = onDepartureChange
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = "Partenza", color = palette.textMuted, fontSize = 11.sp)
+            GlassPillChip(
+                label = if (useManualTime) "Manuale HH:mm" else "Preset",
+                selected = useManualTime,
+                onClick = { useManualTime = !useManualTime }
+            )
+        }
+        if (!useManualTime) {
+            GlassSegmentedControl(
+                options = listOf(360 to "06:00", 420 to "07:00", 480 to "08:00", 600 to "10:00", 720 to "12:00"),
+                selected = presetMinutes.minByOrNull { kotlin.math.abs(it - startMin) } ?: 480,
+                onSelect = onDepartureChange
+            )
+        } else {
+            ManualTimeStepperRow(
+                departureMinutes = startMin,
+                onDepartureMinutesChange = onDepartureChange
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -742,7 +768,8 @@ private fun splitStageInList(
         startKm = splitKm,
         endKm = target.endKm,
         dateIso = nextDate,
-        departureHour = 8
+        departureHour = 8,
+        departureMinutes = 8 * 60
     )
     return stages.toMutableList().apply {
         set(stageIdx, firstHalf)

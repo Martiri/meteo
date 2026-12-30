@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
             val excursionSearchResults by vm.excursion.searchResults.collectAsState()
             val savedExcursionRoutes by vm.excursion.savedRoutes.collectAsState()
             val selectedExcursionDate by vm.excursion.selectedDate.collectAsState()
-            val departureHour by vm.excursion.departureHour.collectAsState()
+            val departureMinutes by vm.excursion.departureMinutes.collectAsState()
             val paceMultiplier by vm.excursion.paceMultiplier.collectAsState()
             val customAvgSpeedKmh by vm.excursion.customAvgSpeedKmh.collectAsState()
             val availableUpdate by vm.availableUpdate.collectAsState()
@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                                     searchResults = excursionSearchResults,
                                     savedRoutes = savedExcursionRoutes,
                                     selectedDateIso = selectedExcursionDate,
-                                    departureHour = departureHour,
+                                    departureMinutes = departureMinutes,
                                     paceMultiplier = paceMultiplier,
                                     customAvgSpeedKmh = customAvgSpeedKmh
                                 ),
@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
                                     onAddPin = vm.excursion::addPin,
                                     onDeletePin = vm.excursion::deletePin,
                                     onSelectDate = vm.excursion::selectDate,
-                                    onDepartureChange = vm.excursion::setDepartureHour,
+                                    onDepartureChange = vm.excursion::setDepartureMinutes,
                                     onPaceChange = vm.excursion::setPaceMultiplier,
                                     onCustomAvgSpeedChange = vm.excursion::setCustomAvgSpeedKmh,
                                     onUpdateStages = vm.excursion::updateStages,

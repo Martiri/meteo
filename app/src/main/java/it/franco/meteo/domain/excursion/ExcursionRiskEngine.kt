@@ -53,7 +53,8 @@ object ExcursionRiskEngine {
             ExcursionExtendedRiskCalculators.buildDaylightRisk(
                 departureHour = context.departureHour,
                 estimatedDurationMin = context.estimatedDurationMin,
-                sunsetIso = dailyMeta?.sunsetIso
+                sunsetIso = dailyMeta?.sunsetIso,
+                departureMinutes = context.effectiveDepartureMinutes
             )?.let { add(it) }
             m.minVisM?.let { add(buildVisibilityRisk(activity, it)) }
             add(ExcursionExtendedRiskCalculators.buildSpreadRisk(spread))
@@ -85,7 +86,8 @@ object ExcursionRiskEngine {
             tomorrow = tomorrowForecast,
             today = todayForecast,
             selectedDateIso = selectedDateIso,
-            departureHour = context.departureHour,
+            departureHour = context.effectiveDepartureMinutes / 60,
+            departureMinutes = context.effectiveDepartureMinutes,
             paceMultiplier = context.paceMultiplier,
             customAvgSpeedKmh = context.customAvgSpeedKmh,
             stageSummaries = context.stageSummaries,

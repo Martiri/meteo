@@ -287,8 +287,10 @@ class WeatherRepository(context: Context) {
         selectedDateIso: String? = null,
         departureHour: Int = 8,
         paceMultiplier: Double = 1.0,
-        customAvgSpeedKmh: Double? = null
+        customAvgSpeedKmh: Double? = null,
+        departureMinutes: Int? = null
     ): ExcursionReport {
+        val effectiveDepartureMin = (departureMinutes ?: (departureHour * 60)).coerceIn(0, 1439)
         val anchorDateIso = raw.primaryHourly
             .firstOrNull { it.epochMs >= raw.fetchedAtEpochMs - 3_600_000L }
             ?.timeIso?.take(10)
@@ -323,12 +325,13 @@ class WeatherRepository(context: Context) {
                 points = profilePts,
                 anchors = raw.anchorSeries,
                 targetDateIso = effectiveDateIso,
-                departureHour = departureHour,
+                departureHour = effectiveDepartureMin / 60,
                 paceMultiplier = paceMultiplier,
                 activity = activity,
                 pastRain72hMm = past72hMm,
                 sunsetMinutesFromMidnight = sunsetMin,
-                customAvgSpeedKmh = customAvgSpeedKmh
+                customAvgSpeedKmh = customAvgSpeedKmh,
+                departureMinutes = effectiveDepartureMin
             )
             else -> emptyList<it.franco.meteo.domain.excursion.GpxPointEvaluation>() to emptyList()
         }
@@ -340,7 +343,8 @@ class WeatherRepository(context: Context) {
 
         val ctx = ExcursionAnalysisContext(
             selectedDateIso = effectiveDateIso,
-            departureHour = departureHour,
+            departureHour = effectiveDepartureMin / 60,
+            departureMinutes = effectiveDepartureMin,
             paceMultiplier = paceMultiplier,
             customAvgSpeedKmh = customAvgSpeedKmh,
             stages = stages,
