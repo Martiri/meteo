@@ -4,9 +4,13 @@ import it.franco.meteo.domain.consensus.ConsensusEngine
 import it.franco.meteo.domain.consensus.ModelDailySample
 import it.franco.meteo.domain.consensus.ModelHourlySample
 import it.franco.meteo.domain.consensus.PrecipModelInput
+import it.franco.meteo.domain.excursion.ExcursionConsensusEngine
+import it.franco.meteo.domain.excursion.MountainHourlyConsensus
+import it.franco.meteo.domain.model.RiskLevel
 import it.franco.meteo.domain.model.WmoCodeMapper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -144,5 +148,75 @@ class ConsensusEngineTest {
         assertEquals("Coperto · Possibili piogge 30%", WmoCodeMapper.formatHeroSubtitle(3, 30, precipMm = 0.0))
         assertEquals("Pioggia debole · Pioggia 65% · 1,4 mm", WmoCodeMapper.formatHeroSubtitle(61, 65, precipMm = 1.4))
         assertEquals("Neve moderata · Neve 75% · 2,5 cm", WmoCodeMapper.formatHeroSubtitle(73, 75, snowfallCm = 2.5, temperatureC = -1.0))
+    }
+
+    @Test
+    fun `weightedStdDevOrNull handles fewer than two samples and identical temperatures`() {
+        assertNull(ConsensusEngine.weightedStdDevOrNull(emptyList()))
+        assertNull(ConsensusEngine.weightedStdDevOrNull(listOf("ecmwf_ifs025" to 10.0)))
+        assertEquals(
+            0.0,
+            ConsensusEngine.weightedStdDevOrNull(listOf("ecmwf_ifs025" to 10.0, "icon_eu" to 10.0))!!,
+            1e-6
+        )
+    }
+
+    @Test
+    fun `weightedStdDevOrNull dampens single low-weight gfs outlier compared to raw semi-range`() {
+        val values = listOf(
+            "italia_meteo_arpae_icon_2i" to 10.0,
+            "meteoswiss_icon_ch1" to 10.0,
+            "icon_d2" to 10.0,
+            "ecmwf_ifs025" to 10.0,
+            "icon_eu" to 10.0,
+            "gfs_seamless" to 14.0
+        )
+        val spread = ConsensusEngine.weightedStdDevOrNull(values)!!
+        assertTrue("Expected GFS outlier to be damped below 1.6 C, got $spread", spread < ConsensusEngine.SPREAD_MODERATE_MAX_C)
+    }
+
+    @Test
+    fun `weightedStdDevOrNull reports high spread on broad high-res divergence`() {
+        val values = listOf(
+            "italia_meteo_arpae_icon_2i" to 8.0,
+            "meteoswiss_icon_ch1" to 8.5,
+            "meteofrance_arome_france_hd" to 14.0,
+            "icon_eu" to 13.5
+        )
+        val spread = ConsensusEngine.weightedStdDevOrNull(values)!!
+        assertTrue("Expected high spread > 1.6 C, got $spread", spread > ConsensusEngine.SPREAD_MODERATE_MAX_C)
+    }
+
+    @Test
+    fun `computeModelSpread maps weighted std dev thresholds to LOW MODERATE HIGH`() {
+        fun hourWithSpread(spread: Double) = MountainHourlyConsensus(
+            timeIso = "2027-01-02T12:00",
+            epochMs = 1000L,
+            tempC = 10.0,
+            apparentTempC = 9.0,
+            precipMm = 0.0,
+            rainMm = 0.0,
+            snowfallCm = 0.0,
+            snowDepthM = null,
+            freezingLevelM = null,
+            freezingLevelMinM = null,
+            freezingLevelMaxM = null,
+            snowlineM = null,
+            visibilityM = null,
+            capeJkg = null,
+            windSpeed10mKmh = 10.0,
+            windGusts10mKmh = 15.0,
+            windSpeed80mKmh = null,
+            windDirDeg = 0,
+            humidityPercent = 60,
+            cloudCoverPercent = 20,
+            modelsUsed = listOf("italia_meteo_arpae_icon_2i", "meteoswiss_icon_ch1"),
+            weatherCode = 1,
+            tempSpreadC = spread,
+            highResModelCount = 2
+        )
+        assertEquals(RiskLevel.LOW, ExcursionConsensusEngine.computeModelSpread(listOf(hourWithSpread(0.8))).level)
+        assertEquals(RiskLevel.MODERATE, ExcursionConsensusEngine.computeModelSpread(listOf(hourWithSpread(1.2))).level)
+        assertEquals(RiskLevel.HIGH, ExcursionConsensusEngine.computeModelSpread(listOf(hourWithSpread(1.7))).level)
     }
 }

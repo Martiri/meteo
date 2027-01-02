@@ -38,8 +38,10 @@ object ExcursionConsensusEngine {
         val avgSpread = if (spreads.isNotEmpty()) spreads.average() else null
         val (label, level) = when {
             avgSpread == null && highResCount == 0 -> "Solo run sinottico" to RiskLevel.MODERATE
-            avgSpread != null && avgSpread > 1.4 -> "Bassa (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.HIGH
-            avgSpread != null && avgSpread > 0.7 -> "Media (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.MODERATE
+            avgSpread != null && avgSpread > ConsensusEngine.SPREAD_MODERATE_MAX_C ->
+                "Bassa (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.HIGH
+            avgSpread != null && avgSpread > ConsensusEngine.SPREAD_LOW_MAX_C ->
+                "Media (±${String.format(Locale.US, "%.1f", avgSpread)} °C)" to RiskLevel.MODERATE
             highResCount >= 2 -> "Alta (accordo High-Res)" to RiskLevel.LOW
             else -> "Buona" to RiskLevel.LOW
         }
@@ -80,8 +82,8 @@ object ExcursionConsensusEngine {
         val capeMax = samples.mapNotNull { it.capeJkg }.maxOrNull()
         val weatherCodeVal = resolveWeatherCode(samples, precipVal, snowVal, capeMax, cloudVal)
         val distinctModels = samples.map { it.modelId }.distinct()
-        val tempValues = samples.mapNotNull { it.temperatureC }
-        val tempSpread = if (tempValues.size >= 2) (tempValues.max() - tempValues.min()) / 2.0 else null
+        val weightedTemps = samples.mapNotNull { s -> s.temperatureC?.let { s.modelId to it } }
+        val tempSpread = ConsensusEngine.weightedStdDevOrNull(weightedTemps, ::precipWeight)
 
         return MountainHourlyConsensus(
             timeIso = timeIso,

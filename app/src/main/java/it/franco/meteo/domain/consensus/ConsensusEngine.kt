@@ -8,6 +8,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Raw hourly sample from a single weather model (Open-Meteo model or MET Norway).
@@ -67,6 +68,7 @@ data class PrecipModelInput(
  * Combines Open-Meteo numerical models (ECMWF, ICON-EU, AROME, GFS) and MET Norway
  * using European-weighted averages and family-based weather code voting.
  */
+@Suppress("TooManyFunctions")
 object ConsensusEngine {
 
     private const val RAIN_THRESHOLD_MM = 0.1
@@ -75,6 +77,8 @@ object ConsensusEngine {
     private const val DAILY_SNOW_THRESHOLD_CM = 0.5
     private const val LOW_PRECIP_PROB_THRESHOLD = 35
     private const val HIGH_PRECIP_PROB_THRESHOLD = 55
+    const val SPREAD_LOW_MAX_C = 0.8
+    const val SPREAD_MODERATE_MAX_C = 1.6
 
     fun modelWeight(modelId: String): Double = when (modelId) {
         "meteoswiss_icon_ch1" -> 0.45
@@ -240,6 +244,31 @@ object ConsensusEngine {
             sumWeights += w
         }
         return if (sumWeights > 0.0) sumWeighted / sumWeights else 0.0
+    }
+
+    fun weightedStdDevOrNull(
+        weightedValues: List<Pair<String, Double>>,
+        weightFn: (String) -> Double = ::modelWeight
+    ): Double? {
+        if (weightedValues.size < 2) return null
+        var sumWeighted = 0.0
+        var sumWeights = 0.0
+        for ((modelId, value) in weightedValues) {
+            val w = weightFn(modelId)
+            if (w <= 0.0) continue
+            sumWeighted += value * w
+            sumWeights += w
+        }
+        if (sumWeights <= 0.0) return null
+        val mean = sumWeighted / sumWeights
+        var weightedSqDiff = 0.0
+        for ((modelId, value) in weightedValues) {
+            val w = weightFn(modelId)
+            if (w <= 0.0) continue
+            val diff = value - mean
+            weightedSqDiff += w * diff * diff
+        }
+        return sqrt((weightedSqDiff / sumWeights).coerceAtLeast(0.0))
     }
 
     fun medianOrZero(values: List<Double>): Double {
@@ -419,12 +448,7 @@ private fun mergeSingleHourly(
     val dewPoint = if (dewPoints.isNotEmpty()) ConsensusEngine.weightedAverageOrZero(dewPoints) else null
     val wind = ConsensusEngine.weightedAverageOrZero(winds)
     val modelCount = samples.map { it.modelId }.distinct().size
-    val tempSpread = if (temps.size >= 2) {
-        val tVals = temps.map { it.second }
-        (tVals.max() - tVals.min()) / 2.0
-    } else {
-        null
-    }
+    val tempSpread = ConsensusEngine.weightedStdDevOrNull(temps)
 
     return HourlyForecast(
         timeIso = timeIso,

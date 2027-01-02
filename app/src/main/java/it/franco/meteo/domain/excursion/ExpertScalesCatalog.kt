@@ -216,7 +216,8 @@ object ExpertScalesCatalog {
                 "ICON-EU (7 km)" to "Ponte europeo fino a 5 giorni oltre la fine dei modelli ad altissima risoluzione.",
                 "ECMWF IFS & GFS" to "Copertura globale completa fino a 7–10 giorni e visibilità."
             ),
-            practicalAdvice = "Spread <= ±0.7 °C indica forte accordo tra modelli; oltre ±1.5 °C (tipico dopo 4 giorni) prevedi un piano B."
+            practicalAdvice = "Spread (deviazione standard pesata) <= ±0.8 °C indica forte accordo tra modelli; " +
+                "oltre ±1.6 °C (tipico dopo 4 giorni) prevedi un piano B."
         )
     )
 

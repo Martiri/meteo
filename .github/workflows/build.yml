@@ -90,6 +90,7 @@ jobs:
           APK_VERSIONED="Meteo-v${VERSION}.apk"
           APK_LATEST="meteo-latest.apk"
           NOTES="### Meteo ${TAG} (Android 9–16)
+          - Consenso & Spread v2.3.2: calcolo dello spread termico multi-modello passato da semi-range grezzo (max-min)/2 a deviazione standard pesata (σ) per smorzare i singoli outlier a basso peso (es. GFS), con soglie affidabilità riallineate (<= ±0.8 °C verde, <= ±1.6 °C giallo, > ±1.6 °C rosso) in Home ed Escursioni.
           - Escursioni GPX v2.3.1: orario di partenza selezionabile a piacere (HH:mm, 00:00–23:59, stepper ±15 min e input libero) sia nella scheda giornaliera sia per ogni singola tappa multi-giorno, con piena retrocompatibilità sulle rotte salvate.
           - Escursioni GPX v2.3.0: inserimento manuale velocità media stimata (km/h, pesata su D+/D- con durata esatta) e pianificatore dedicato multi-giorno a tappe (divisione libera per km o waypoint/rifugi, assegnazione dei 7 giorni, ora di partenza e velocità per singola tappa salvate con il percorso).
           - Home high-res: consenso 7 modelli (ICON-2I, ICON-CH1, ICON-D2, AROME, ICON-EU, ECMWF, GFS), badge affidabilità/spread, stazione live ARPAE ER, sparkline oraria, barre range 10gg, scala UV e vento 80m.

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import it.franco.meteo.domain.consensus.ConsensusEngine
 import it.franco.meteo.domain.model.HourlyForecast
 import it.franco.meteo.domain.model.ObservedStationReading
 import it.franco.meteo.ui.theme.LocalMeteoPalette
@@ -46,8 +47,8 @@ fun HomeConsensusBadge(
     val palette = LocalMeteoPalette.current
     val dotColor = when {
         tempSpreadC == null -> palette.accent
-        tempSpreadC <= 0.7 -> palette.success
-        tempSpreadC <= 1.4 -> palette.warning
+        tempSpreadC <= ConsensusEngine.SPREAD_LOW_MAX_C -> palette.success
+        tempSpreadC <= ConsensusEngine.SPREAD_MODERATE_MAX_C -> palette.warning
         else -> palette.danger
     }
     val spreadText = tempSpreadC?.let { " · Spread ±${String.format(Locale.US, "%.1f", it)}°" }.orEmpty()
